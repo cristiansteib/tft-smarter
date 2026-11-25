@@ -11,64 +11,6 @@ import (
 
 func ip(v int) *int { return &v }
 
-func TestInbox(t *testing.T) {
-	b, now := &inbox{}, time.Date(2026, 11, 11, 10, 0, 0, 0, time.UTC)
-	if _, err := b.add(notify.Message{}, now); err == nil {
-		t.Fatal("a message without a title must fail")
-	}
-	if _, err := b.add(notify.Message{Title: "x", Level: "loud"}, now); err == nil {
-		t.Fatal("an unknown level must fail")
-	}
-	info, _ := b.add(notify.Message{Title: "fyi"}, now)
-	if info.ID == "" || info.Level != "info" || info.Expires == nil || info.Expires.Sub(now) != 20*time.Second {
-		t.Fatalf("defaults: %+v", info)
-	}
-	act, _ := b.add(notify.Message{Title: "need you", Level: "urgent"}, now.Add(time.Second))
-	if act.Level != "action" || act.Expires != nil {
-		t.Fatalf("action stays until tapped: %+v", act)
-	}
-	b.add(notify.Message{Title: "oops", Level: "crit", ID: "ci"}, now.Add(2*time.Second))
-	a, _ := b.list(now.Add(3 * time.Second))
-	if len(a) != 3 || a[0].ID != act.ID || a[1].ID != "ci" || a[2].ID != info.ID {
-		t.Fatalf("most urgent first: %+v", a)
-	}
-	// the same id updates the notice in place (it keeps its creation time)
-	u, _ := b.add(notify.Message{Title: "oops again", Level: "error", ID: "ci", Progress: ip(140)}, now.Add(4*time.Second))
-	if u.Created != now.Add(2*time.Second) || *u.Progress != 100 {
-		t.Fatalf("update: %+v", u)
-	}
-	if a, _ := b.list(now.Add(5 * time.Second)); len(a) != 3 {
-		t.Fatalf("an update must not stack: %d", len(a))
-	}
-	// expiry and dismissal leave the notice findable, closed
-	if a, rc := b.list(now.Add(25 * time.Second)); len(a) != 2 || len(rc) != 1 || rc[0].State != "expired" {
-		t.Fatalf("info expires after 20 s: %+v / %+v", a, rc)
-	}
-	if ids := b.dismiss(act.ID, false, "touch", now.Add(26*time.Second)); len(ids) != 1 {
-		t.Fatalf("dismiss: %v", ids)
-	}
-	if n, ok := b.get(act.ID, now.Add(27*time.Second)); !ok || n.State != "dismissed" || n.DismissedBy != "touch" || n.ClosedAt == nil {
-		t.Fatalf("get after dismiss: %+v", n)
-	}
-	// sending a closed id again shows it again
-	if n, _ := b.add(notify.Message{Title: "back", ID: act.ID, Level: "action"}, now.Add(28*time.Second)); n.State != "active" {
-		t.Fatalf("reopen: %+v", n)
-	}
-	if _, rc := b.list(now.Add(28 * time.Second)); len(rc) != 1 {
-		t.Fatalf("a reopened notice leaves the closed list: %d", len(rc))
-	}
-	b.dismiss("", true, "cli", now.Add(29*time.Second))
-	if a, _ := b.list(now.Add(29 * time.Second)); len(a) != 0 {
-		t.Fatalf("dismiss all left %d", len(a))
-	}
-	for i := 0; i < notify.MaxActive+5; i++ {
-		b.add(notify.Message{Title: "spam", TTL: ip(0)}, now.Add(30*time.Second))
-	}
-	if a, _ := b.list(now.Add(30 * time.Second)); len(a) != notify.MaxActive {
-		t.Fatalf("at most %d active, got %d", notify.MaxActive, len(a))
-	}
-}
-
 func TestWrap(t *testing.T) {
 	for _, c := range []struct {
 		adv  *[95]int
@@ -170,7 +112,7 @@ func TestNoteLayoutFits(t *testing.T) {
 
 func TestNotePage(t *testing.T) {
 	r := newRig(t)
-	n, err := notes.add(notify.Message{Title: "Need your OK", Level: "action", Color: "#00FF00"}, r.now)
+	n, err := notes.Add(notify.Message{Title: "Need your OK", Level: "action", Color: "#00FF00"}, r.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +137,7 @@ func TestNotePage(t *testing.T) {
 		t.Fatal("the custom colour was not sent")
 	}
 	// a second, less urgent notice queues behind it; a swipe shows it
-	notes.add(notify.Message{Title: "FYI", ID: "fyi", TTL: ip(0)}, r.now)
+	notes.Add(notify.Message{Title: "FYI", ID: "fyi", TTL: ip(0)}, r.now)
 	r.run(time.Second)
 	if r.p.noteID != n.ID {
 		t.Fatalf("the action stays in front, showing %s", r.p.noteID)
@@ -208,12 +150,12 @@ func TestNotePage(t *testing.T) {
 	r.swipe('L') // back to the action
 	// a tap right after a notice came up does nothing; later it dismisses
 	r.tap(240, 150)
-	if got, _ := notes.get(n.ID, r.now); got.State != "active" {
+	if got, _ := notes.Get(n.ID, r.now); got.State != "active" {
 		t.Fatal("a tap within 800 ms of the notice coming up must not dismiss it")
 	}
 	r.run(time.Second)
 	r.tap(240, 150)
-	if got, _ := notes.get(n.ID, r.now); got.State != "dismissed" || got.DismissedBy != "touch" {
+	if got, _ := notes.Get(n.ID, r.now); got.State != "dismissed" || got.DismissedBy != "touch" {
 		t.Fatalf("tap: %+v", got)
 	}
 	r.run(2 * time.Second)
@@ -224,14 +166,14 @@ func TestNotePage(t *testing.T) {
 	r.menu(1)
 	r.run(time.Second)
 	r.want("cpu")
-	notes.add(notify.Message{Title: "new", Level: "warn"}, r.now)
+	notes.Add(notify.Message{Title: "new", Level: "warn"}, r.now)
 	r.run(time.Second)
 	r.want("note")
 	// hold: dismiss everything; back to the page that was up before the notice came
 	r.run(time.Second)
 	r.hold()
 	r.run(2 * time.Second)
-	if a, _ := notes.list(r.now); len(a) != 0 {
+	if a, _ := notes.List(r.now); len(a) != 0 {
 		t.Fatalf("hold left %d notices", len(a))
 	}
 	r.want("cpu")

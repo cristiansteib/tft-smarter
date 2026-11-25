@@ -171,16 +171,16 @@ func autoFlash(d boardDoc) {
 			from = "unversioned firmware"
 		}
 		ttl := 120
-		notes.add(notify.Message{ID: "tft-flash", Level: "info", Source: "tft-monitor", TTL: &ttl,
+		notes.Add(notify.Message{ID: "tft-flash", Level: "info", Source: "tft-monitor", TTL: &ttl,
 			Title: "Updating the screen", Body: fmt.Sprintf("Firmware %s -> v%s. Back in about 30 s.", from, version.Get())}, time.Now())
 		time.Sleep(2 * time.Second) // long enough to be read
 		if err := requestFlash(img, "v"+version.Get()+" (automatic)"); err != nil {
 			ttl := 0
-			notes.add(notify.Message{ID: "tft-flash", Level: "error", Source: "tft-monitor", TTL: &ttl,
+			notes.Add(notify.Message{ID: "tft-flash", Level: "error", Source: "tft-monitor", TTL: &ttl,
 				Title: "Firmware update failed", Body: err.Error(), Action: "Run: tft-monitor flash"}, time.Now())
 			return
 		}
-		notes.dismiss("tft-flash", false, "tft-monitor", time.Now())
+		notes.Dismiss("tft-flash", false, "tft-monitor", time.Now())
 	}()
 }
 

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Level describes one notification level. TTL is the default lifetime in seconds; 0 means it stays until dismissed.
@@ -91,26 +92,39 @@ type Message struct {
 	Color    string `json:"color,omitempty"`    // accent override: #RRGGBB, #RGB or a colour name
 	View     string `json:"view,omitempty"`     // auto|simple|detail
 	TTL      *int   `json:"ttl,omitempty"`      // seconds on screen; 0 = until dismissed; omitted = level default
+
+	// Drawn by the ESP32 screen (tft-esp); the Mega's tft-monitor ignores them.
+	Icon    string    `json:"icon,omitempty"`    // one of Icons; animated ones move ("spinner", "pulse"...)
+	Chart   []float64 `json:"chart,omitempty"`   // a sparkline of these values (at most MaxChart, oldest first)
+	Buttons []string  `json:"buttons,omitempty"` // up to MaxButtons labels: a tap is answered to `tft-notify wait`
 }
+
+// Icons the ESP32 screen can draw. "spinner" and "pulse" animate; the others animate in once.
+var Icons = []string{"info", "check", "cross", "warn", "bell", "build", "test", "deploy", "git", "bot", "clock",
+	"cloud", "download", "upload", "docker", "heart", "rocket", "lock", "spinner", "pulse"}
 
 // Notice is a message as the daemon keeps it.
 type Notice struct {
 	Message
-	State       string     `json:"state"` // active|dismissed|expired
+	State       string     `json:"state"` // active|dismissed|expired|answered
 	Created     time.Time  `json:"created"`
 	Updated     time.Time  `json:"updated"`
 	Expires     *time.Time `json:"expires,omitempty"`
 	ClosedAt    *time.Time `json:"closedAt,omitempty"`
 	DismissedBy string     `json:"dismissedBy,omitempty"` // touch|cli|ui
+	Answer      string     `json:"answer,omitempty"`      // the button that closed it (state answered)
 }
 
 // Limits on what the screen can usefully show.
 const (
-	MaxTitle  = 120
-	MaxBody   = 600
-	MaxAction = 120
-	MaxFields = 6
-	MaxActive = 20
+	MaxTitle   = 120
+	MaxBody    = 600
+	MaxAction  = 120
+	MaxFields  = 6
+	MaxActive  = 20
+	MaxChart   = 60
+	MaxButtons = 3
+	MaxButton  = 14 // characters per button label
 )
 
 // Normalize fills defaults and validates a message. It returns the effective TTL.
@@ -161,6 +175,22 @@ func (m *Message) Normalize() (time.Duration, error) {
 	if len(m.Fields) > MaxFields {
 		m.Fields = m.Fields[:MaxFields]
 	}
+	if m.Icon != "" {
+		m.Icon = strings.ToLower(strings.TrimSpace(m.Icon))
+		if !slices.Contains(Icons, m.Icon) {
+			return 0, fmt.Errorf("unknown icon %q (use %s)", m.Icon, strings.Join(Icons, ", "))
+		}
+	}
+	if len(m.Chart) > MaxChart {
+		m.Chart = m.Chart[len(m.Chart)-MaxChart:] // the newest values
+	}
+	var btn []string
+	for _, b := range m.Buttons {
+		if b = cut(strings.TrimSpace(b), MaxButton); b != "" && len(btn) < MaxButtons && !slices.Contains(btn, b) {
+			btn = append(btn, b)
+		}
+	}
+	m.Buttons = btn
 	m.Title, m.Body, m.Action = cut(m.Title, MaxTitle), cut(m.Body, MaxBody), cut(strings.TrimSpace(m.Action), MaxAction)
 	m.Source, m.ID = cut(strings.TrimSpace(m.Source), 24), cut(strings.TrimSpace(m.ID), 64)
 	ttl := lv.TTL
@@ -232,16 +262,58 @@ func Dim(hex string, f float64) string {
 	return fmt.Sprintf("#%02X%02X%02X", sc(v>>16&0xFF), sc(v>>8&0xFF), sc(v&0xFF))
 }
 
+// cut shortens s to at most n bytes, never in the middle of a character: a split one would come back from the
+// board as U+FFFD, and a button label has to come back exactly as it was sent.
 func cut(s string, n int) string {
 	if len(s) > n {
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
 		return strings.TrimSpace(s[:n])
 	}
 	return s
 }
 
-// ---- client for the daemon's control socket ----
+// ---- client for the daemons' control sockets ----
+//
+// Two daemons can be running: tft-monitor (the Mega) and tft-esp (the ESP32). Each listens on its own socket in
+// $XDG_RUNTIME_DIR and on an abstract socket shared with the machine's other users. A notice goes to every daemon
+// that runs; a question goes to the first one that answers it.
 
-// Socket is the daemon's control socket (newline-delimited JSON).
+// Daemon is one screen daemon's pair of sockets.
+type Daemon struct {
+	Name   string // tft-monitor | tft-esp
+	Socket string // this user's
+	Shared string // everybody's (abstract)
+}
+
+// AllDaemons lists every screen daemon, the Mega's first, whatever TFT_DAEMON says (a daemon finds its own sockets here).
+func AllDaemons() []Daemon {
+	d := os.Getenv("XDG_RUNTIME_DIR")
+	if d == "" {
+		d = "/run/user/" + strconv.Itoa(os.Getuid())
+	}
+	return []Daemon{
+		{"tft-monitor", d + "/tft-monitor.ctl", SharedSocket},
+		{"tft-esp", d + "/tft-esp.ctl", "@tft-esp"},
+	}
+}
+
+// Daemons lists the screen daemons a client talks to, the Mega's first. TFT_DAEMON=tft-esp (or tft-monitor) keeps
+// only that one: a notice for one screen only.
+func Daemons() []Daemon {
+	all := AllDaemons()
+	if only := os.Getenv("TFT_DAEMON"); only != "" {
+		for _, x := range all {
+			if x.Name == only {
+				return []Daemon{x}
+			}
+		}
+	}
+	return all
+}
+
+// Socket is tft-monitor's control socket (newline-delimited JSON).
 func Socket() string {
 	d := os.Getenv("XDG_RUNTIME_DIR")
 	if d == "" {
@@ -254,30 +326,125 @@ func Socket() string {
 // so it needs no file another user could not open.
 var SharedSocket = "@tft-monitor"
 
-// ErrNotRunning means the daemon's socket is not there or refuses connections.
-var ErrNotRunning = errors.New("tft-monitor is not running")
+// ErrNotRunning means no daemon's socket is there or accepts connections.
+var ErrNotRunning = errors.New("no screen daemon is running (tft-monitor for the Mega, tft-esp for the ESP32)")
+
+// errUnknownCmd is a daemon saying it does not do this command (tft-monitor has no pages or buttons).
+var errUnknownCmd = errors.New("unknown cmd")
 
 // Request is one control-socket command.
 type Request struct {
-	Cmd     string   `json:"cmd"` // notify | notices | notice | dismiss | version | update
+	Cmd     string   `json:"cmd"` // notify | notices | notice | dismiss | version | update | page | unpage | pages | wait
 	Message *Message `json:"message,omitempty"`
 	ID      string   `json:"id,omitempty"`
 	All     bool     `json:"all,omitempty"`
 	By      string   `json:"by,omitempty"`
-	Path    string   `json:"path,omitempty"` // flash: a firmware .hex (default: the monitor's own release)
+	Path    string   `json:"path,omitempty"`    // flash: a firmware .hex (default: the monitor's own release)
+	Screen  *Page    `json:"screen,omitempty"`  // page: the page to show (tft-esp; not "page", which tft-monitor uses for its own)
+	Timeout int      `json:"timeout,omitempty"` // wait: seconds (default 300)
 }
 
-// Call sends one request and decodes the reply's data into out (which may be nil).
+// Answer is what `wait` returns: the button tapped on a notice, or why there was none.
+type Answer struct {
+	ID     string `json:"id"`
+	Result string `json:"result"`           // button | dismissed | expired | timeout
+	Button string `json:"button,omitempty"` // the label, for result "button"
+	By     string `json:"by,omitempty"`     // who dismissed it: touch | cli | ui
+}
+
+// broadcast is the set of commands every running daemon gets.
+var broadcast = map[string]bool{"notify": true, "dismiss": true, "page": true, "unpage": true}
+
+// Call sends one request and decodes the reply's data into out (which may be nil). notify, dismiss, page and unpage
+// go to every running daemon (the reply is the first daemon's that took it); anything else goes to the first daemon
+// that runs and knows the command.
 func Call(req Request, out any) error { return CallTimeout(req, out, 5*time.Second) }
 
-// CallTimeout is Call for a command that takes a while (flash).
+// CallTimeout is Call for a command that takes a while (flash, wait).
 func CallTimeout(req Request, out any, timeout time.Duration) error {
-	c, err := net.DialTimeout("unix", Socket(), 2*time.Second)
+	if req.Cmd == "notify" && req.Message != nil && strings.TrimSpace(req.Message.ID) == "" {
+		// one id for every daemon: otherwise each picks its own, and waiting on (or dismissing) the id the first one
+		// answered misses the notice on the other screen
+		m := *req.Message
+		m.ID = newID()
+		req.Message = &m
+	}
+	var firstErr error
+	answered, running := false, false
+	for _, d := range Daemons() {
+		var dst any
+		if !answered {
+			dst = out
+		}
+		err := callOne(d, req, dst, timeout)
+		switch {
+		case errors.Is(err, ErrNotRunning):
+			continue
+		case errors.Is(err, errUnknownCmd):
+			running = true
+			continue
+		}
+		running = true
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		answered = true
+		if !broadcast[req.Cmd] {
+			return nil
+		}
+	}
+	switch {
+	case answered:
+		return nil
+	case firstErr != nil:
+		return firstErr
+	case running:
+		return fmt.Errorf("no running daemon does %q: it may be the other screen's (tft-esp has pages and buttons, tft-monitor the Mega's commands), or the daemon needs an upgrade", req.Cmd)
+	}
+	return fmt.Errorf("%w: start one with `systemctl --user start tft-monitor` or `systemctl --user start tft-esp`", ErrNotRunning)
+}
+
+// Reply is one daemon's answer to a request sent to all of them (Each).
+type Reply struct {
+	Daemon string
+	Err    error
+	Data   json.RawMessage
+}
+
+// Each sends a request to every running daemon and returns their replies (none when nothing runs).
+func Each(req Request, timeout time.Duration) []Reply {
+	var out []Reply
+	for _, d := range Daemons() {
+		var raw json.RawMessage
+		err := callOne(d, req, &raw, timeout)
+		if errors.Is(err, ErrNotRunning) {
+			continue
+		}
+		out = append(out, Reply{d.Name, err, raw})
+	}
+	return out
+}
+
+// CallDaemon sends one request to the named daemon only.
+func CallDaemon(name string, req Request, out any, timeout time.Duration) error {
+	for _, d := range AllDaemons() {
+		if d.Name == name {
+			return callOne(d, req, out, timeout)
+		}
+	}
+	return fmt.Errorf("unknown daemon %q", name)
+}
+
+func callOne(d Daemon, req Request, out any, timeout time.Duration) error {
+	c, err := net.DialTimeout("unix", d.Socket, 2*time.Second)
 	if err != nil { // not this user's daemon: another user's, shared with everyone
-		c, err = net.DialTimeout("unix", SharedSocket, 2*time.Second)
+		c, err = net.DialTimeout("unix", d.Shared, 2*time.Second)
 	}
 	if err != nil {
-		return fmt.Errorf("%w (no socket at %s or %s): start it with `tft-monitor` or `systemctl --user start tft-monitor`", ErrNotRunning, Socket(), SharedSocket)
+		return fmt.Errorf("%w (%s: no socket at %s or %s)", ErrNotRunning, d.Name, d.Socket, d.Shared)
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(timeout))
@@ -286,7 +453,7 @@ func CallTimeout(req Request, out any, timeout time.Duration) error {
 	}
 	line, err := bufio.NewReader(c).ReadBytes('\n')
 	if err != nil {
-		return fmt.Errorf("no reply from tft-monitor: %w", err)
+		return fmt.Errorf("no reply from %s: %w", d.Name, err)
 	}
 	var r struct {
 		OK    bool            `json:"ok"`
@@ -298,9 +465,9 @@ func CallTimeout(req Request, out any, timeout time.Duration) error {
 	}
 	if !r.OK {
 		if r.Error == "unknown cmd" {
-			return errors.New("the running tft-monitor is too old for this command: upgrade it and restart the service")
+			return errUnknownCmd
 		}
-		return errors.New(r.Error)
+		return fmt.Errorf("%s: %s", d.Name, r.Error)
 	}
 	if out != nil && len(r.Data) > 0 {
 		return json.Unmarshal(r.Data, out)

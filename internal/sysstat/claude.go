@@ -1,4 +1,4 @@
-package main
+package sysstat
 
 import (
 	"bytes"
@@ -7,16 +7,17 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"syscall"
 	"time"
 )
 
-type claudeInfo struct {
-	ctx, s5h, s5hResetMin, wk, busy int
-	sessions                        int // live Claude Code sessions
+type Claude struct {
+	Ctx, S5h, S5hResetMin, Wk, Busy int
+	Sessions                        int // live Claude Code sessions
 	// from the usage file: exact reset times, and when the numbers were fetched
-	sessionResetAt, weeklyResetAt, fetchedAt time.Time
+	SessionResetAt, WeeklyResetAt, FetchedAt time.Time
 }
 
 var (
@@ -123,17 +124,17 @@ func scanUsage(f *os.File, st os.FileInfo, statErr error) (string, int) {
 	return "", 0
 }
 
-func claudeStats() claudeInfo {
-	c := claudeInfo{ctx: 0, s5h: -1, s5hResetMin: -1, wk: -1}
+func ClaudeStats() Claude {
+	c := Claude{Ctx: 0, S5h: -1, S5hResetMin: -1, Wk: -1}
 	home, _ := os.UserHomeDir()
 	s, live := newestSession(home)
-	c.sessions = live
+	c.Sessions = live
 	if s != nil {
 		path := home + "/.claude/projects/" + slugRe.ReplaceAllString(s.Cwd, "-") + "/" + s.SessionID + ".jsonl"
 		if model, used := lastUsage(path); model != "" {
-			c.ctx = min(100, int(100*float64(used)/float64(ctxWindow(model))+0.5))
+			c.Ctx = min(100, int(100*float64(used)/float64(ctxWindow(model))+0.5))
 			if s.Status == "busy" {
-				c.busy = 1
+				c.Busy = 1
 			}
 		}
 	}
@@ -152,18 +153,50 @@ func claudeStats() claudeInfo {
 			FetchedAt    int64   `json:"fetched_at"`
 		}
 		if json.Unmarshal(b, &u) == nil && u.HasUsage {
-			c.s5h, c.wk = int(u.SessionPct+0.5), int(u.WeeklyPct+0.5)
+			c.S5h, c.Wk = int(u.SessionPct+0.5), int(u.WeeklyPct+0.5)
 			if t, err := time.Parse(time.RFC3339, u.SessionReset); err == nil {
-				c.s5hResetMin = max(0, int(time.Until(t).Minutes()))
-				c.sessionResetAt = t
+				c.S5hResetMin = max(0, int(time.Until(t).Minutes()))
+				c.SessionResetAt = t
 			}
 			if t, err := time.Parse(time.RFC3339, u.WeeklyReset); err == nil {
-				c.weeklyResetAt = t
+				c.WeeklyResetAt = t
 			}
 			if u.FetchedAt > 0 {
-				c.fetchedAt = time.Unix(u.FetchedAt, 0)
+				c.FetchedAt = time.Unix(u.FetchedAt, 0)
 			}
 		}
 	}
 	return c
+}
+
+// Agent is one live Claude Code session on this machine.
+type Agent struct {
+	ID      string // the session id: stable while it runs (the screen gives each one its own colour from it)
+	Project string // the base name of its working directory
+	Busy    bool
+	Updated time.Time
+}
+
+// ClaudeAgents lists the live Claude Code sessions (their process still runs), in the order of their ids, so each
+// keeps its place on the screen while others come and go.
+func ClaudeAgents() []Agent {
+	home, _ := os.UserHomeDir()
+	files, _ := filepath.Glob(home + "/.claude/sessions/*.json")
+	var out []Agent
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var s session
+		if json.Unmarshal(b, &s) != nil || s.Pid == 0 {
+			continue
+		}
+		if err := syscall.Kill(s.Pid, 0); err != nil && err != syscall.EPERM {
+			continue
+		}
+		out = append(out, Agent{ID: s.SessionID, Project: filepath.Base(s.Cwd), Busy: s.Status == "busy", Updated: time.UnixMilli(s.UpdatedAt)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }

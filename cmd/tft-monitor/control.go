@@ -210,7 +210,7 @@ func (p *panel) doc(s *snapshot, e *engine, down, up int, uptime uint32, now tim
 		d.Panel.Accent = [2]string{hex565(p.accent[0]), hex565(p.accent[1])}
 		d.Panel.Geo = [2]int{int(p.geo[0]), int(p.geo[1])}
 	}
-	d.Notices, _ = notes.list(now)
+	d.Notices, _ = notes.List(now)
 	list, _, _ := e.view(now)
 	for _, a := range list {
 		d.Alerts = append(d.Alerts, alertDoc{a.key, a.title, a.detail, a.sev})
@@ -257,7 +257,8 @@ type ctlReq struct {
 	By       string          `json:"by"`      // dismiss: who did it (cli, ui)
 	Page     string          `json:"page"`
 	Settings *settings       `json:"settings"`
-	Path     string          `json:"path"` // flash: a .hex ("" = this release's firmware)
+	Path     string          `json:"path"`    // flash: a .hex ("" = this release's firmware)
+	Timeout  int             `json:"timeout"` // wait: seconds
 }
 
 type ctlResp struct {
@@ -320,39 +321,14 @@ func handleCtl(r ctlReq, e *engine) ctlResp {
 				m.TTL = &r.TTL
 			}
 		}
-		n, err := notes.add(*m, time.Now())
+		r.Message = m
+		fallthrough
+	case "notices", "notice", "dismiss", "wait":
+		data, err, _ := notes.Serve(notify.Request{Cmd: r.Cmd, Message: r.Message, ID: r.ID, All: r.All, By: r.By, Timeout: r.Timeout}, time.Now())
 		if err != nil {
 			return ctlResp{Error: err.Error()}
 		}
-		return ctlResp{OK: true, Data: n}
-	case "notices":
-		a, rc := notes.list(time.Now())
-		return ctlResp{OK: true, Data: map[string]any{"active": a, "recent": rc}}
-	case "notice":
-		n, ok := notes.get(r.ID, time.Now())
-		if !ok {
-			return ctlResp{Error: "unknown id " + strconv.Quote(r.ID)}
-		}
-		return ctlResp{OK: true, Data: n}
-	case "dismiss":
-		if r.ID == "" && !r.All {
-			return ctlResp{Error: "give an id or all"}
-		}
-		by := r.By
-		if by == "" {
-			by = "cli"
-		}
-		ids := notes.dismiss(r.ID, r.All, by, time.Now())
-		if ids == nil {
-			if r.All {
-				ids = []string{}
-			} else if _, ok := notes.get(r.ID, time.Now()); !ok {
-				return ctlResp{Error: "unknown id " + strconv.Quote(r.ID)}
-			} else {
-				ids = []string{} // already closed
-			}
-		}
-		return ctlResp{OK: true, Data: map[string]any{"dismissed": ids}}
+		return ctlResp{OK: true, Data: data}
 	case "version":
 		return ctlResp{OK: true, Data: versionInfo()}
 	case "flash":

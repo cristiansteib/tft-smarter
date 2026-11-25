@@ -222,10 +222,10 @@ func (p *panel) touchNote(ev touchEv, now time.Time) {
 	switch ev.kind {
 	case 't':
 		if now.Sub(p.noteAt) >= 800*time.Millisecond {
-			notes.dismiss(p.noteID, false, "touch", now)
+			notes.Dismiss(p.noteID, false, "touch", now)
 		}
 	case 'l':
-		notes.dismiss("", true, "touch", now)
+		notes.Dismiss("", true, "touch", now)
 	case 's':
 		if ev.dir == 'L' {
 			p.noteIdx++

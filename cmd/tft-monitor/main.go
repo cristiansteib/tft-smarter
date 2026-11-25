@@ -11,11 +11,8 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,158 +24,9 @@ import (
 
 	"github.com/cristiansteib/tft-smarter/internal/notify"
 	"github.com/cristiansteib/tft-smarter/internal/selfupdate"
+	"github.com/cristiansteib/tft-smarter/internal/service"
 	"github.com/cristiansteib/tft-smarter/internal/version"
 )
-
-func readFile(p string) string { b, _ := os.ReadFile(p); return string(b) }
-
-func cpuTimes() (idle, total uint64) {
-	line, _, _ := strings.Cut(readFile("/proc/stat"), "\n")
-	for i, f := range strings.Fields(line)[1:] {
-		v, _ := strconv.ParseUint(f, 10, 64)
-		total += v
-		if i == 3 || i == 4 {
-			idle += v
-		}
-	}
-	return
-}
-
-type memInfo struct {
-	ram, swap                    int     // percent in use
-	ramUsed, swapUsed, swapTotal float64 // bytes
-}
-
-// readMem reads /proc/meminfo once: RAM and swap in use, in percent and in bytes.
-func readMem() (m memInfo) {
-	var total, avail, swTotal, swFree float64
-	for _, l := range strings.Split(readFile("/proc/meminfo"), "\n") {
-		k, rest, _ := strings.Cut(l, ":")
-		var dst *float64
-		switch k {
-		case "MemTotal":
-			dst = &total
-		case "MemAvailable":
-			dst = &avail
-		case "SwapTotal":
-			dst = &swTotal
-		case "SwapFree":
-			dst = &swFree
-		default:
-			continue
-		}
-		if f := strings.Fields(rest); len(f) > 0 {
-			*dst, _ = strconv.ParseFloat(f[0], 64)
-		}
-	}
-	if total > 0 {
-		m.ram = int(100*(total-avail)/total + 0.5)
-	}
-	if swTotal > 0 {
-		m.swap = int(100*(swTotal-swFree)/swTotal + 0.5)
-	}
-	m.ramUsed, m.swapUsed, m.swapTotal = (total-avail)*1024, (swTotal-swFree)*1024, swTotal*1024
-	return m
-}
-
-// loadAvg returns the 1/5/15 minute load averages times 100.
-func loadAvg() (l [3]int) {
-	f := strings.Fields(readFile("/proc/loadavg"))
-	for i := 0; i < 3 && i < len(f); i++ {
-		v, _ := strconv.ParseFloat(f[i], 64)
-		l[i] = int(v*100 + 0.5)
-	}
-	return
-}
-
-// physicalNIC reports whether an interface is a real network card (it has a backing device). Loopback, bridges,
-// veth pairs, tunnels and VPN interfaces do not, and counting them would double-count traffic that also crosses a card.
-var nicCache = map[string]bool{}
-
-func physicalNIC(name string) bool {
-	if v, ok := nicCache[name]; ok {
-		return v
-	}
-	_, err := os.Stat("/sys/class/net/" + name + "/device")
-	v := err == nil
-	if _, e2 := os.Stat("/sys/class/net"); e2 != nil { // no sysfs: fall back to a name filter
-		v = !(name == "lo" || strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "veth") || strings.HasPrefix(name, "docker") ||
-			strings.HasPrefix(name, "zcc") || strings.HasPrefix(name, "tun") || strings.HasPrefix(name, "wg") || strings.HasPrefix(name, "tailscale"))
-	}
-	nicCache[name] = v
-	return v
-}
-
-func netBytes() (rx, tx uint64) {
-	lines := strings.Split(readFile("/proc/net/dev"), "\n")
-	for _, l := range lines[min(2, len(lines)):] {
-		name, data, ok := strings.Cut(l, ":")
-		name = strings.TrimSpace(name)
-		if !ok || !physicalNIC(name) {
-			continue
-		}
-		f := strings.Fields(data)
-		if len(f) < 9 {
-			continue
-		}
-		r, _ := strconv.ParseUint(f[0], 10, 64)
-		t, _ := strconv.ParseUint(f[8], 10, 64)
-		rx += r
-		tx += t
-	}
-	return
-}
-
-func cpuTempFile() string {
-	hs, _ := filepath.Glob("/sys/class/hwmon/hwmon*")
-	for _, h := range hs {
-		if strings.TrimSpace(readFile(h+"/name")) == "coretemp" {
-			return h + "/temp1_input"
-		}
-	}
-	return ""
-}
-
-type disk struct {
-	name string
-	pct  int
-}
-
-// disks returns the real disk filesystems (like df's Use%), fullest first, at most 8.
-func disks() []disk {
-	real := map[string]bool{"ext2": true, "ext3": true, "ext4": true, "xfs": true, "btrfs": true, "f2fs": true,
-		"ntfs": true, "ntfs3": true, "fuseblk": true, "exfat": true, "zfs": true}
-	seen := map[string]bool{}
-	var out []disk
-	for _, l := range strings.Split(readFile("/proc/mounts"), "\n") {
-		f := strings.Fields(l)
-		if len(f) < 3 || !real[f[2]] || seen[f[0]] || f[1] == "/boot" || strings.HasPrefix(f[1], "/boot/") {
-			continue
-		}
-		seen[f[0]] = true
-		var s syscall.Statfs_t
-		if syscall.Statfs(f[1], &s) != nil || s.Blocks == 0 {
-			continue
-		}
-		used := s.Blocks - s.Bfree
-		if used+s.Bavail == 0 {
-			continue
-		}
-		name := "root"
-		if f[1] != "/" {
-			name = filepath.Base(f[1])
-			if parts := strings.Split(strings.Trim(f[1], "/"), "/"); len(parts) == 2 && parts[0] != "mnt" && parts[0] != "media" {
-				name = parts[0] + "/" + parts[1] // e.g. var/lib
-			}
-		}
-		if len(name) > 9 {
-			name = name[:9]
-		}
-		out = append(out, disk{strings.ReplaceAll(name, ",", "_"), int((100*used + used + s.Bavail - 1) / (used + s.Bavail))})
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].pct > out[j].pct })
-	return out[:min(len(out), 8)]
-}
 
 // ema is an exponential moving average; alpha closer to 0 = smoother.
 type ema struct {
@@ -193,94 +41,6 @@ func (e *ema) add(x, alpha float64) int {
 		e.v += alpha * (x - e.v)
 	}
 	return int(e.v + 0.5)
-}
-
-type gpuInfo struct{ util, temp, vram, watts, limit int }
-
-// parseGPU reads one line of nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total,
-// power.draw,enforced.power.limit --format=csv,noheader,nounits.
-func parseGPU(line string) gpuInfo {
-	f := strings.Split(strings.TrimSpace(line), ",")
-	if len(f) < 6 {
-		return gpuInfo{}
-	}
-	var n [6]float64
-	for i := range n {
-		n[i], _ = strconv.ParseFloat(strings.TrimSpace(f[i]), 64)
-	}
-	if n[3] == 0 {
-		return gpuInfo{}
-	}
-	return gpuInfo{int(n[0]), int(n[1]), int(100*n[2]/n[3] + 0.5), int(n[4] + 0.5), int(n[5] + 0.5)}
-}
-
-// gpuReader keeps one nvidia-smi running that prints a sample every second (-lms), instead of starting a new one
-// every second: starting nvidia-smi costs ~30-50 ms of CPU and blocked the run loop while it ran.
-type gpuReader struct {
-	mu   sync.Mutex
-	last gpuInfo
-	at   time.Time
-}
-
-func startGPU() *gpuReader {
-	g := &gpuReader{}
-	go func() {
-		for {
-			g.watch()
-			time.Sleep(5 * time.Second) // not installed, or it died: try again later
-		}
-	}()
-	return g
-}
-
-func (g *gpuReader) watch() {
-	cmd := exec.Command("nvidia-smi", "--id=0", "--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw,enforced.power.limit",
-		"--format=csv,noheader,nounits", "-lms", "1000")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} // never outlive the daemon
-	out, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		return
-	}
-	stall := time.AfterFunc(10*time.Second, func() { cmd.Process.Kill() }) // a hung nvidia-smi is restarted
-	sc := bufio.NewScanner(out)
-	for sc.Scan() {
-		stall.Reset(10 * time.Second)
-		gi := parseGPU(sc.Text())
-		g.mu.Lock()
-		g.last, g.at = gi, time.Now()
-		g.mu.Unlock()
-	}
-	stall.Stop()
-	cmd.Wait()
-}
-
-// get returns the newest sample (zero when there is none from the last few seconds, as with no GPU).
-func (g *gpuReader) get() gpuInfo {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if time.Since(g.at) > 3*time.Second {
-		return gpuInfo{}
-	}
-	return g.last
-}
-
-func memTotalBytes() float64 {
-	for _, l := range strings.Split(readFile("/proc/meminfo"), "\n") {
-		if f := strings.Fields(l); len(f) >= 2 && f[0] == "MemTotal:" {
-			v, _ := strconv.ParseFloat(f[1], 64)
-			return v * 1024
-		}
-	}
-	return 1
-}
-
-// kbps is the rate between two byte counters read dt seconds apart, in kbit/s (SI: 1 kbit = 1000 bit). A counter that
-// went backwards (a network card went away, or its driver was reloaded) counts as no traffic, not as a wrapped uint64.
-func kbps(cur, prev uint64, dt float64) int {
-	if cur < prev {
-		return 0
-	}
-	return int(float64(cur-prev) * 8 / 1000 / dt)
 }
 
 var wmu sync.Mutex
@@ -447,6 +207,9 @@ func run(port serial.Port, cpuT string) error {
 	}
 }
 
+// unit is this daemon as a systemd user service (install / uninstall).
+var unit = service.Unit{Name: "tft-monitor.service", Description: "Arduino TFT PC status monitor"}
+
 func main() {
 	portName := flag.String("port", "/dev/ttyACM0", "serial port of the Arduino")
 	hexPath := flag.String("hex", "", "flash: the firmware .hex to write (default: the firmware of this release)")
@@ -464,12 +227,12 @@ func main() {
 	}
 	switch cmd {
 	case "install":
-		if err := installService(*portName); err != nil {
+		if err := unit.Install("-port", *portName); err != nil {
 			log.Fatal(err)
 		}
 		return
 	case "uninstall":
-		if err := uninstallService(); err != nil {
+		if err := unit.Uninstall(); err != nil {
 			log.Fatal(err)
 		}
 		return

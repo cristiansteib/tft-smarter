@@ -4,12 +4,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristiansteib/tft-smarter/internal/notify"
 	"github.com/cristiansteib/tft-smarter/internal/selfupdate"
 	"github.com/cristiansteib/tft-smarter/internal/version"
 )
 
 func TestBoardCompat(t *testing.T) {
-	notes = &inbox{}
+	notes = &notify.Inbox{}
 	boardDown()
 	if d := boardState(); d.Connected || d.Compatible != nil {
 		t.Fatalf("no board: %+v", d)
@@ -24,7 +25,7 @@ func TestBoardCompat(t *testing.T) {
 	}
 	boardCheck()
 	boardCheck()
-	if a, _ := notes.list(time.Now()); len(a) != 1 || a[0].ID != "tft-compat" {
+	if a, _ := notes.List(time.Now()); len(a) != 1 || a[0].ID != "tft-compat" {
 		t.Fatalf("a mismatch shows one notice: %+v", a)
 	}
 	boardLine("V 2 v0.16.0-3-gabc\r\n")
@@ -32,7 +33,7 @@ func TestBoardCompat(t *testing.T) {
 		t.Fatalf("current firmware fits: %+v", d)
 	}
 	boardCheck()
-	if a, _ := notes.list(time.Now()); len(a) != 0 {
+	if a, _ := notes.List(time.Now()); len(a) != 0 {
 		t.Fatalf("the warning goes once the firmware fits: %+v", a)
 	}
 	boardLine("V 99 v9.0.0")

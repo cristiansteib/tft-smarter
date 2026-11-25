@@ -248,7 +248,7 @@ func TestControlCommands(t *testing.T) {
 	if r := call(`{"cmd":"notify","sev":"crit","ttl":60,"text":"build finished"}`); !r.OK { // the desktop app's short form
 		t.Fatalf("notify: %+v", r)
 	}
-	if a, _ := notes.list(time.Now()); len(a) != 1 || a[0].Level != "error" || a[0].Title != "build finished" || a[0].Expires == nil {
+	if a, _ := notes.List(time.Now()); len(a) != 1 || a[0].Level != "error" || a[0].Title != "build finished" || a[0].Expires == nil {
 		t.Fatalf("notification: %+v", a)
 	}
 	if r := call(`{"cmd":"dismiss","all":true}`); !r.OK {

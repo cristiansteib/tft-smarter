@@ -4,6 +4,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/cristiansteib/tft-smarter/internal/notify"
 )
 
 // TestMain points every config / state path at a throw-away directory, so no test can read or overwrite the user's
@@ -44,7 +46,7 @@ func resetGlobals(t testing.TB) {
 	t.Helper()
 	setCfg(defaultSettings())
 	debounce = map[string]*latch{}
-	notes = &inbox{}
+	notes = &notify.Inbox{}
 	skipAt.Store(false)
 	prevAt.Store(false)
 	for len(touchCh) > 0 {

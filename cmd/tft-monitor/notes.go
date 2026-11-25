@@ -1,150 +1,15 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/cristiansteib/tft-smarter/internal/notify"
 )
 
-// inbox keeps the notices sent with tft-notify (or the desktop app): the active ones are shown full screen, most
-// urgent first, until they expire or are tapped away; the closed ones are kept for a while so senders can wait on them.
-type inbox struct {
-	mu     sync.Mutex
-	active []*notify.Notice
-	recent []*notify.Notice // closed, newest first
-}
-
-var notes = &inbox{}
-
-const keepRecent = 30
-
-func newID() string {
-	b := make([]byte, 4)
-	rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
-// add shows a message. A message with the id of a notice already there (active or recently closed) updates it and
-// shows it again.
-func (b *inbox) add(m notify.Message, now time.Time) (notify.Notice, error) {
-	ttl, err := m.Normalize()
-	if err != nil {
-		return notify.Notice{}, err
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.expire(now)
-	n := &notify.Notice{State: "active", Created: now}
-	if m.ID == "" {
-		m.ID = newID()
-	} else if i := b.find(b.active, m.ID); i >= 0 {
-		n.Created = b.active[i].Created
-		b.active = append(b.active[:i], b.active[i+1:]...)
-	} else if i := b.find(b.recent, m.ID); i >= 0 {
-		b.recent = append(b.recent[:i], b.recent[i+1:]...)
-	}
-	n.Message, n.Updated = m, now
-	if ttl > 0 {
-		e := now.Add(ttl)
-		n.Expires = &e
-	}
-	b.active = append(b.active, n)
-	for len(b.active) > notify.MaxActive { // too many: the least urgent, oldest one goes
-		b.sort()
-		b.close(b.active[len(b.active)-1], "expired", "", now)
-	}
-	b.sort()
-	return *n, nil
-}
-
-func (b *inbox) find(list []*notify.Notice, id string) int {
-	for i, n := range list {
-		if n.ID == id {
-			return i
-		}
-	}
-	return -1
-}
-
-func prio(n *notify.Notice) int { _, p, _ := notify.LevelOf(n.Level); return p }
-
-// sort: most urgent first, then newest first.
-func (b *inbox) sort() {
-	sort.SliceStable(b.active, func(i, j int) bool {
-		if pi, pj := prio(b.active[i]), prio(b.active[j]); pi != pj {
-			return pi > pj
-		}
-		return b.active[i].Updated.After(b.active[j].Updated)
-	})
-}
-
-func (b *inbox) close(n *notify.Notice, state, by string, now time.Time) {
-	if i := b.find(b.active, n.ID); i >= 0 {
-		b.active = append(b.active[:i], b.active[i+1:]...)
-	}
-	t := now
-	n.State, n.ClosedAt, n.DismissedBy = state, &t, by
-	b.recent = append([]*notify.Notice{n}, b.recent...)
-	if len(b.recent) > keepRecent {
-		b.recent = b.recent[:keepRecent]
-	}
-}
-
-func (b *inbox) expire(now time.Time) {
-	for _, n := range append([]*notify.Notice(nil), b.active...) {
-		if n.Expires != nil && !now.Before(*n.Expires) {
-			b.close(n, "expired", "", now)
-		}
-	}
-}
-
-// dismiss closes one notice (or all of them) and returns the ids it closed.
-func (b *inbox) dismiss(id string, all bool, by string, now time.Time) []string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var ids []string
-	for _, n := range append([]*notify.Notice(nil), b.active...) {
-		if all || n.ID == id {
-			b.close(n, "dismissed", by, now)
-			ids = append(ids, n.ID)
-		}
-	}
-	return ids
-}
-
-// get finds a notice, active or recently closed.
-func (b *inbox) get(id string, now time.Time) (notify.Notice, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.expire(now)
-	for _, l := range [][]*notify.Notice{b.active, b.recent} {
-		if i := b.find(l, id); i >= 0 {
-			return *l[i], true
-		}
-	}
-	return notify.Notice{}, false
-}
-
-// list returns copies of the active notices (screen order) and the recently closed ones.
-func (b *inbox) list(now time.Time) (active, recent []notify.Notice) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.expire(now)
-	active, recent = []notify.Notice{}, []notify.Notice{}
-	for _, n := range b.active {
-		active = append(active, *n)
-	}
-	for _, n := range b.recent {
-		recent = append(recent, *n)
-	}
-	return
-}
+// notes are the notices sent with tft-notify (or the desktop app), kept the same way tft-esp keeps them.
+var notes = &notify.Inbox{}
 
 // ---- layout ----
 

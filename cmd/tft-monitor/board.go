@@ -98,7 +98,7 @@ func boardCheck() {
 		board.warned = ""
 		board.Unlock()
 		if warned {
-			notes.dismiss("tft-compat", false, "tft-monitor", time.Now())
+			notes.Dismiss("tft-compat", false, "tft-monitor", time.Now())
 		}
 		return
 	}
@@ -117,7 +117,7 @@ func boardCheck() {
 	log.Printf("firmware %s (protocol %d) does not fit tft-monitor %s (protocols %d..%d): %s",
 		fw, d.Proto, version.Get(), version.MinProto, version.Proto, d.Problem)
 	ttl := 600
-	notes.add(notify.Message{ID: "tft-compat", Level: "warn", Source: "tft-monitor", TTL: &ttl,
+	notes.Add(notify.Message{ID: "tft-compat", Level: "warn", Source: "tft-monitor", TTL: &ttl,
 		Title:  "Screen and monitor do not match",
 		Body:   fmt.Sprintf("Firmware %s speaks protocol %d; tft-monitor %s speaks %d..%d.", fw, d.Proto, version.Get(), version.MinProto, version.Proto),
 		Fields: notify.Fields{{Label: "fix", Value: map[bool]string{true: "tft-monitor flash", false: "tft-notify self-update"}[d.Proto < version.MinProto]}}},

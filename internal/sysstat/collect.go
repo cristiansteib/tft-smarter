@@ -1,4 +1,4 @@
-package main
+package sysstat
 
 import (
 	"bytes"
@@ -15,42 +15,42 @@ import (
 	"time"
 )
 
-type nameVal struct {
-	name string
-	v    float64
+type NameVal struct {
+	Name string
+	V    float64
 }
 
-type dockerInfo struct {
-	ok                                    bool
-	total, up, unhealthy, restarting, bad int
-	badNames                              []string
-	top                                   []nameVal // by memory, bytes
+type Docker struct {
+	OK                                    bool
+	Total, Up, Unhealthy, Restarting, Bad int
+	BadNames                              []string
+	Top                                   []NameVal // by memory, bytes
 }
 
 const topN = 10 // processes kept per ranking (rolling credits show them all)
 
-type topInfo struct {
-	cpu []nameVal // percent of one core
-	mem []nameVal // bytes
+type Top struct {
+	CPU []NameVal // percent of one core
+	Mem []NameVal // bytes
 }
 
-// bg holds data that is slow to collect; goroutines refresh it and the main loop only reads it.
-type bg struct {
+// Collectors holds data that is slow to collect; goroutines refresh it and the main loop only reads it.
+type Collectors struct {
 	mu       sync.RWMutex
-	dock     dockerInfo
-	top      topInfo
+	dock     Docker
+	top      Top
 	latency  int // ms, -1 = failed
 	latFails int
 }
 
-func (b *bg) get() (dockerInfo, topInfo, int, int) {
+func (b *Collectors) Get() (Docker, Top, int, int) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.dock, b.top, b.latency, b.latFails
 }
 
-func startCollectors() *bg {
-	b := &bg{latency: -1}
+func StartCollectors() *Collectors {
+	b := &Collectors{latency: -1}
 	go func() {
 		for {
 			d := queryDocker()
@@ -66,16 +66,16 @@ func startCollectors() *bg {
 			time.Sleep(4 * time.Second)
 			cur, now := scanProcs(), time.Now()
 			dt := now.Sub(prevT).Seconds()
-			var t topInfo
+			var t Top
 			for name, a := range cur {
 				if p, ok := prev[name]; ok && a.ticks >= p.ticks {
-					t.cpu = append(t.cpu, nameVal{name, float64(a.ticks-p.ticks) / dt})
+					t.CPU = append(t.CPU, NameVal{name, float64(a.ticks-p.ticks) / dt})
 				}
-				t.mem = append(t.mem, nameVal{name, float64(a.rss)})
+				t.Mem = append(t.Mem, NameVal{name, float64(a.rss)})
 			}
-			sort.Slice(t.cpu, func(i, j int) bool { return t.cpu[i].v > t.cpu[j].v })
-			sort.Slice(t.mem, func(i, j int) bool { return t.mem[i].v > t.mem[j].v })
-			t.cpu, t.mem = t.cpu[:min(len(t.cpu), topN)], t.mem[:min(len(t.mem), topN)]
+			sort.Slice(t.CPU, func(i, j int) bool { return t.CPU[i].V > t.CPU[j].V })
+			sort.Slice(t.Mem, func(i, j int) bool { return t.Mem[i].V > t.Mem[j].V })
+			t.CPU, t.Mem = t.CPU[:min(len(t.CPU), topN)], t.Mem[:min(len(t.Mem), topN)]
 			b.mu.Lock()
 			b.top = t
 			b.mu.Unlock()
@@ -207,10 +207,10 @@ var dockerClient = &http.Client{
 	}},
 }
 
-func queryDocker() dockerInfo {
+func queryDocker() Docker {
 	resp, err := dockerClient.Get("http://docker/containers/json?all=1")
 	if err != nil {
-		return dockerInfo{}
+		return Docker{}
 	}
 	defer resp.Body.Close()
 	var cs []struct {
@@ -221,9 +221,9 @@ func queryDocker() dockerInfo {
 		Status string
 	}
 	if json.NewDecoder(resp.Body).Decode(&cs) != nil {
-		return dockerInfo{}
+		return Docker{}
 	}
-	d := dockerInfo{ok: true, total: len(cs)}
+	d := Docker{OK: true, Total: len(cs)}
 	for _, c := range cs {
 		name := c.Labels["com.docker.compose.service"]
 		if name == "" && len(c.Names) > 0 {
@@ -234,33 +234,33 @@ func queryDocker() dockerInfo {
 		}
 		switch {
 		case c.State == "restarting":
-			d.restarting++
-			d.badNames = append(d.badNames, name)
+			d.Restarting++
+			d.BadNames = append(d.BadNames, name)
 		case c.State == "exited" && !strings.Contains(c.Status, "Exited (0)"):
-			d.bad++
-			d.badNames = append(d.badNames, name)
+			d.Bad++
+			d.BadNames = append(d.BadNames, name)
 		}
 		if c.State != "running" {
 			continue
 		}
-		d.up++
+		d.Up++
 		if strings.Contains(c.Status, "(unhealthy)") {
-			d.unhealthy++
-			d.badNames = append(d.badNames, name)
+			d.Unhealthy++
+			d.BadNames = append(d.BadNames, name)
 		}
-		if m, err := strconv.ParseFloat(strings.TrimSpace(readFile("/sys/fs/cgroup/system.slice/docker-"+c.ID+".scope/memory.current")), 64); err == nil {
-			d.top = append(d.top, nameVal{name, m})
+		if m, err := strconv.ParseFloat(strings.TrimSpace(ReadFile("/sys/fs/cgroup/system.slice/docker-"+c.ID+".scope/memory.current")), 64); err == nil {
+			d.Top = append(d.Top, NameVal{name, m})
 		}
 	}
-	sort.Slice(d.top, func(i, j int) bool { return d.top[i].v > d.top[j].v })
-	d.top = d.top[:min(len(d.top), 4)]
+	sort.Slice(d.Top, func(i, j int) bool { return d.Top[i].V > d.Top[j].V })
+	d.Top = d.Top[:min(len(d.Top), 4)]
 	return d
 }
 
-// psi returns the "some" avg10 for cpu/memory/io and the "full" avg10 for memory/io.
-func psi() (some [3]float64, fullMem, fullIO float64) {
+// PSI returns the "some" avg10 for cpu/memory/io and the "full" avg10 for memory/io.
+func PSI() (some [3]float64, fullMem, fullIO float64) {
 	for i, n := range []string{"cpu", "memory", "io"} {
-		for _, l := range strings.Split(readFile("/proc/pressure/"+n), "\n") {
+		for _, l := range strings.Split(ReadFile("/proc/pressure/"+n), "\n") {
 			f := strings.Fields(l)
 			if len(f) < 2 {
 				continue
@@ -279,13 +279,13 @@ func psi() (some [3]float64, fullMem, fullIO float64) {
 	return
 }
 
-// nvmeTemp returns the hottest NVMe temperature in C.
-func nvmeTemp() int {
+// NVMeTemp returns the hottest NVMe temperature in C.
+func NVMeTemp() int {
 	hot := 0
 	for i := 0; i < 16; i++ {
 		h := "/sys/class/hwmon/hwmon" + strconv.Itoa(i)
-		if strings.TrimSpace(readFile(h+"/name")) == "nvme" {
-			t, _ := strconv.Atoi(strings.TrimSpace(readFile(h + "/temp1_input")))
+		if strings.TrimSpace(ReadFile(h+"/name")) == "nvme" {
+			t, _ := strconv.Atoi(strings.TrimSpace(ReadFile(h + "/temp1_input")))
 			hot = max(hot, t/1000)
 		}
 	}

@@ -346,7 +346,7 @@ func (p *panel) tick(now time.Time, s *snapshot, e *engine) [][]byte {
 	if p.manual != "" && now.Before(p.manualEnd) { // a page chosen by touch (or the settings) wins over the pin for a while
 		pin, override = p.manual, true
 	}
-	active, _ := notes.list(now)
+	active, _ := notes.List(now)
 	var note *notify.Notice
 	if len(active) > 0 && !(override && p.manualAt.After(newest(active))) { // notices win, unless you opened a page after the last one came
 		p.noteIdx = (p.noteIdx%len(active) + len(active)) % len(active)
