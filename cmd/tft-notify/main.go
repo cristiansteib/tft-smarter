@@ -29,6 +29,8 @@ const (
 	exitMismatch = 6 // status: the board's firmware and tft-monitor do not fit together
 )
 
+// What only the ESP32 screen (tft-esp) draws; the Mega shows the rest of the notice.
+
 var exitCodes = map[string]string{
 	"0": "ok (with --wait: the user dismissed it)", "1": "error", "2": "bad usage",
 	"3": "tft-monitor is not running (no screen): carry on without it",
@@ -79,9 +81,12 @@ var sendFlags = []opt{
 	{Name: "view", Type: "string", Default: "auto", Enum: notify.Views, Arg: "VIEW", Help: "simple = big title; detail = title, body, action, progress, fields; auto picks"},
 	{Name: "ttl", Short: "t", Type: "duration", Arg: "DUR", Help: "how long it stays: 30, 90s, 5m, 1h; 0 = until tapped (default per level: info 20s, success 30s, warn 2m, error 10m, action until tapped)"},
 	{Name: "id", Type: "string", Arg: "ID", Help: "update / re-show the notice with this id instead of adding one (progress, retries)"},
+	{Name: "icon", Short: "i", Type: "string", Enum: notify.Icons, Arg: "ICON", Help: "ESP32: an icon (default from the level); spinner and pulse animate"},
+	{Name: "chart", Type: "string", Arg: "N,N,...", Help: "ESP32: a sparkline of these numbers, oldest first (at most 60)"},
+	{Name: "button", Short: "B", Type: "string", Repeat: true, Arg: "LABEL", Help: "ESP32: a button (up to 3); with --wait the tapped label is printed (exit 0)"},
 	{Name: "wait", Short: "w", Type: "bool", Help: "block until the user taps it away (exit 0), it expires (4) or --timeout (5)"},
 	{Name: "timeout", Type: "duration", Default: "0", Arg: "DUR", Help: "with --wait: give up after this long (0 = no limit)"},
-	{Name: "message", Short: "m", Type: "json", Arg: "JSON", Help: "the whole message as JSON ('-' reads stdin); flags override its fields. Keys: id level title body source action progress fields color view ttl"},
+	{Name: "message", Short: "m", Type: "json", Arg: "JSON", Help: "the whole message as JSON ('-' reads stdin); flags override its fields. Keys: id level title body source action progress fields color view ttl icon chart buttons"},
 	jsonOpt,
 }
 
@@ -97,6 +102,11 @@ func init() {
 			Flags: []opt{{Name: "timeout", Type: "duration", Default: "0", Arg: "DUR", Help: "give up after this long (0 = no limit)"}, jsonOpt}, run: cmdWait},
 		{Name: "dismiss", Usage: "tft-notify dismiss ID... | --all", Summary: "take notices off the screen",
 			Flags: []opt{{Name: "all", Type: "bool", Help: "dismiss every notice"}, jsonOpt}, run: cmdDismiss},
+		{Name: "page", Usage: "tft-notify page ID [--title T] [--gauge L=V[/MAX][ UNIT]] [--big L=V[ UNIT]] [--bar ..] [--spark L=N,N,..] [--kv K=V] [--text T]...",
+			Summary: "ESP32: push a page of widgets the user can swipe to (the same id updates it in place)", Flags: pageFlags, run: cmdPage},
+		{Name: "unpage", Usage: "tft-notify unpage ID... | --all", Summary: "ESP32: remove pushed pages",
+			Flags: []opt{{Name: "all", Type: "bool", Help: "remove every page"}, jsonOpt}, run: cmdUnpage},
+		{Name: "pages", Usage: "tft-notify pages", Summary: "ESP32: the pushed pages", Flags: []opt{jsonOpt}, run: cmdPages},
 		{Name: "levels", Usage: "tft-notify levels", Summary: "the levels with their colours and default times", Flags: []opt{jsonOpt}, run: cmdLevels},
 		{Name: "agents-install", Usage: "tft-notify agents-install [--dir DIR]... [--print] [--remove]",
 			Summary: "install the tft-notify skill for coding agents (~/.claude/skills, and ~/.agents/skills when ~/.agents exists)",
@@ -122,10 +132,11 @@ func init() {
 
 // args is a parsed command line.
 type args struct {
-	cmd  *command
-	vals map[string][]string
-	pos  []string
-	json bool
+	cmd   *command
+	vals  map[string][]string
+	pos   []string
+	json  bool
+	order [][2]string // every flag as given, in order (page widgets keep their order on screen)
 }
 
 func (a *args) str(n string) string {
@@ -209,6 +220,7 @@ func parse(argv []string) (*args, error) {
 			}
 		}
 		a.vals[o.Name] = append(a.vals[o.Name], val)
+		a.order = append(a.order, [2]string{o.Name, val})
 	}
 	a.json = a.flag("json")
 	return a, nil
@@ -320,6 +332,17 @@ func cmdSend(a *args) error {
 		s := int((d + time.Second - 1) / time.Second)
 		m.TTL = &s
 	}
+	if a.has("icon") {
+		m.Icon = a.str("icon")
+	}
+	if a.has("chart") {
+		v, err := numbers(a.str("chart"))
+		if err != nil {
+			return usageErr{"--chart: " + err.Error()}
+		}
+		m.Chart = v
+	}
+	m.Buttons = append(m.Buttons, a.vals["button"]...)
 	for _, f := range a.vals["field"] {
 		k, v, ok := strings.Cut(f, "=")
 		if !ok {
@@ -438,28 +461,60 @@ func cmdWait(a *args) error {
 	return waitFor(a, id)
 }
 
-// waitFor polls the notice until it closes.
+// waitFor polls the notice on every running screen daemon until one of them closes it (tapped, answered with a
+// button, dismissed or expired), then takes it off the other screens too.
 func waitFor(a *args, id string) error {
 	limit, _ := parseDur(a.str("timeout"))
 	start := time.Now()
 	for {
-		var n notify.Notice
-		if err := notify.Call(notify.Request{Cmd: "notice", ID: id}, &n); err != nil {
-			return daemonErr(err)
+		replies := notify.Each(notify.Request{Cmd: "notice", ID: id}, 5*time.Second)
+		if len(replies) == 0 {
+			return daemonErr(notify.ErrNotRunning)
 		}
-		data := map[string]any{"id": id, "result": n.State}
-		switch n.State {
-		case "dismissed":
-			data["dismissedBy"] = n.DismissedBy
-			emit(a, data, "dismissed by "+n.DismissedBy)
-			return nil
-		case "expired":
+		var closed *notify.Notice
+		var firstErr error
+		known := false
+		for _, r := range replies {
+			if r.Err != nil {
+				if firstErr == nil {
+					firstErr = r.Err
+				}
+				continue
+			}
+			var n notify.Notice
+			if json.Unmarshal(r.Data, &n) != nil {
+				continue
+			}
+			known = true
+			if n.State != "active" && closed == nil {
+				closed = &n
+			}
+		}
+		if !known {
+			return daemonErr(firstErr)
+		}
+		if closed != nil {
+			by := closed.DismissedBy
+			if by == "" {
+				by = "cli"
+			}
+			notify.Call(notify.Request{Cmd: "dismiss", ID: id, By: by}, nil) // the other screens let go of it too
+			data := map[string]any{"id": id, "result": closed.State}
+			switch closed.State {
+			case "answered":
+				data["result"], data["button"], data["by"] = "button", closed.Answer, by
+				emit(a, data, closed.Answer)
+				return nil
+			case "dismissed":
+				data["dismissedBy"] = closed.DismissedBy
+				emit(a, data, "dismissed by "+closed.DismissedBy)
+				return nil
+			}
 			emit(a, data, "expired")
 			return exitErrT{exitExpired, nil}
 		}
 		if limit > 0 && time.Since(start) >= limit {
-			data["result"] = "timeout"
-			emit(a, data, "timed out, still on screen")
+			emit(a, map[string]any{"id": id, "result": "timeout"}, "timed out, still on screen")
 			return exitErrT{exitTimedOut, nil}
 		}
 		time.Sleep(400 * time.Millisecond)
