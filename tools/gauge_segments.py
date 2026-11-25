@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates SEG_SPANS / SEG_IDX for src/main.cpp: the scanline spans of every gauge segment.
+"""Generates SEG_SPANS / SEG_IDX for firmware/mega/src/main.cpp: the scanline spans of every gauge segment.
 
 The firmware used to compute each segment at run time (4x sin/cos in float, then two Adafruit_GFX
 fillTriangle calls, which divide on every scanline): ~2.5 ms per segment on the Mega. This script does the

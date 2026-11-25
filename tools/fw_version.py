@@ -1,4 +1,4 @@
-"""PlatformIO dynamic build flag: the firmware's version, from `git describe` (see platformio.ini)."""
+"""PlatformIO dynamic build flag: the firmware's version, from `git describe` (see firmware/*/platformio.ini)."""
 import subprocess
 
 try:

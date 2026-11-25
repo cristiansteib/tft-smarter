@@ -77,7 +77,7 @@ func fmtBytes(b uint64) string {
 }
 
 // fmtBits formats a rate given in kbit/s the way network tools do (fast.com, speed tests): Kbps, Mbps, Gbps, SI units.
-// The board's fmtRate() in main.cpp must keep the same thresholds and rounding.
+// The board's fmtRate() in firmware/mega/src/main.cpp must keep the same thresholds and rounding.
 func fmtBits(kbps int) string {
 	switch {
 	case kbps < 1000:

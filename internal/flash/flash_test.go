@@ -20,7 +20,7 @@ func TestParseHex(t *testing.T) {
 			t.Errorf("%q must fail", bad)
 		}
 	}
-	if b, err := os.ReadFile("../../.pio/build/megaatmega2560/firmware.hex"); err == nil { // the real build, when there is one
+	if b, err := os.ReadFile("../../firmware/mega/.pio/build/megaatmega2560/firmware.hex"); err == nil { // the real build, when there is one
 		img, err := ParseHex(b)
 		if err != nil || len(img) < 10000 {
 			t.Fatalf("firmware.hex: %d bytes, %v", len(img), err)

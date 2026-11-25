@@ -65,19 +65,19 @@ func TestFmtBitsSignificantDigits(t *testing.T) {
 }
 
 // fmtBits must stay in lock-step with fmtRate() in the firmware: the board prints the live rates on the dashboard, the
-// daemon prints them on the Network page. This compiles the C function out of src/main.cpp and compares the two.
+// daemon prints them on the Network page. This compiles the C function out of firmware/mega/src/main.cpp and compares the two.
 func TestFmtBitsMatchesFirmware(t *testing.T) {
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skip("no C compiler")
 	}
-	src, err := os.ReadFile("../../src/main.cpp")
+	src, err := os.ReadFile("../../firmware/mega/src/main.cpp")
 	if err != nil {
 		t.Skip("firmware source not found")
 	}
 	i := bytes.Index(src, []byte("static void fmtRate("))
 	if i < 0 {
-		t.Fatal("fmtRate() not found in src/main.cpp")
+		t.Fatal("fmtRate() not found in firmware/mega/src/main.cpp")
 	}
 	end := bytes.Index(src[i:], []byte("\n}\n"))
 	if end < 0 {

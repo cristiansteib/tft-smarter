@@ -85,7 +85,7 @@ func TestLineAndCellFrames(t *testing.T) {
 	}
 }
 
-// The offsets here are the ones handleFrame() in src/main.cpp reads.
+// The offsets here are the ones handleFrame() in firmware/mega/src/main.cpp reads.
 func TestStatsFrameLayout(t *testing.T) {
 	p := checkFrame(t, statsFrame(55, 41, 7, 63, 120, 70, 300, 12345, -5, 86400*3+7, 23, 59, [3]int{180, 70000, -1}, 16, 250, 320), frameStats)
 	if len(p) != 32 {
