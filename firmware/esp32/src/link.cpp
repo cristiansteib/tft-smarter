@@ -250,11 +250,23 @@ void linkNetText(char *b, size_t n) {
   else { const char *s, *p; pick((wfTry + candidates() - 1) % candidates(), s, p); snprintf(b, n, "joining %s", s); }
 }
 
-void linkStart() {
+void linkAlloc() {
   modelPtr = (Model *)calloc(1, sizeof(Model));
+  if (!modelPtr) {                               // nothing works without it: say so, and try again from the start
+    Serial.printf("no memory for the model (%u bytes; largest free block %u)\n", (unsigned)sizeof(Model),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    delay(2000);
+    ESP.restart();
+  }
   modelLock = xSemaphoreCreateMutex();
   txLock = xSemaphoreCreateMutex();
   txNet = xStreamBufferCreate(4096, 1);
+}
+
+void linkStart() {
+  // the task first: its 8 KB stack needs one piece, which WiFi's setup would leave too small
+  if (xTaskCreatePinnedToCore(linkTask, "link", 8192, nullptr, 2, nullptr, 0) != pdPASS)
+    Serial.printf("no memory for the link task (largest free block %u)\n", (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
   prefs.begin("tft", false);
   prefSsid = prefs.getString("ssid", ""); prefPass = prefs.getString("pass", "");
   gfxSetBright(prefs.getUChar("bright", 100));
@@ -263,5 +275,4 @@ void linkStart() {
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {   // why a join failed: 201 no such network, 15/202/204 password
     logf("WIFI lost, reason %d\n", info.wifi_sta_disconnected.reason);
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
-  xTaskCreatePinnedToCore(linkTask, "link", 8192, nullptr, 2, nullptr, 0);
 }

@@ -8,20 +8,27 @@ import (
 	"sort"
 )
 
-// tileCodec turns frames into what the board needs to change: the picture is cut into 16x16 tiles, and a frame
-// carries only the tiles whose picture moved since they were last sent, packed side by side into one small JPEG
-// (and a bitmap saying where each goes). A still scene costs nothing; a busy one is capped at the link's budget, the
-// tiles that changed most going first and the rest a frame or two later.
+// tileCodec turns frames into packets for the board. The picture is cut into 16x16 tiles, and a packet carries some
+// of them side by side in one small JPEG (and a bitmap saying where each goes). Two ways to choose them:
+//
+//   - whole (the default): every tile, every frame. Each frame is complete; the JPEG quality is what gives way when a
+//     frame is busy, stepping down to fit the link's budget and back up when there is room.
+//   - delta: only the tiles whose picture moved since they were last sent. A still scene costs nothing and a calm one
+//     very little, but a busy one is capped at the budget, the tiles that changed most going first and the rest a
+//     frame or two later: fine for screens and slides, a patchwork of squares on fast camera moves.
 //
 // Tiles are compared with what was last sent from them (not with what the board shows), so the JPEG's own small
 // errors never make a still tile look changed, and nothing drifts: a tile is resent once its picture really moves.
 //
-// Wire format (see firmware/esp32/PROTOCOL.md): 'T', scale, cols, rows, flags (1: key frame), the packet's number
-// (which the board's answer repeats), the bitmap (LSB first), the JPEG. A key frame carries every tile and the whole JPEG; the others leave out its tables (the board
-// keeps the key frame's), which would be a third of a small frame.
+// Wire format (see firmware/esp32/PROTOCOL.md): 'T', scale, cols, rows, flags (1: carries the JPEG tables), the
+// packet's number (which the board's answer repeats), the bitmap (LSB first), the JPEG. The tables (a third of a
+// small frame) come only when they change, which is when the quality does, or after a lost packet: the board keeps
+// the last ones.
 type tileCodec struct {
 	w, h, k, cols, rows int
-	quality             int
+	quality, maxQ       int
+	whole               bool    // every tile every frame (see above)
+	sinceQ              int     // frames since the quality last moved
 	sent                []byte  // RGB, w x h: each tile as it was when last sent
 	stale               []bool  // tiles the board may not show right: sent first, whatever their picture does
 	perTile             float64 // bytes a tile costs, learnt as frames go out
@@ -32,11 +39,13 @@ type tileCodec struct {
 
 const (
 	tile      = 16
+	minQ      = 20       // the lowest quality whole frames go down to: below it, blocks show
 	keyBudget = 8 * 1024 // a packet with the tables may be this big: a one-off, worth a short wait
 )
 
-func newTileCodec(w, h, k, quality int) *tileCodec {
-	c := &tileCodec{w: w, h: h, k: k, cols: w / tile, rows: h / tile, quality: quality, sent: make([]byte, w*h*3),
+func newTileCodec(w, h, k, quality int, whole bool) *tileCodec {
+	c := &tileCodec{w: w, h: h, k: k, cols: w / tile, rows: h / tile, quality: quality, maxQ: quality, whole: whole,
+		sent:  make([]byte, w*h*3),
 		stale: make([]bool, w/tile*(h/tile)), perTile: 40}
 	c.forceKey()
 	return c
@@ -80,6 +89,9 @@ func absDiff(a, b byte) int {
 // encode returns the packet for frame f (RGB, w x h) within budget bytes (a packet with the tables may take up to
 // keyBudget), how many tiles it carries, or nil when nothing moved.
 func (c *tileCodec) encode(f []byte, budget int) ([]byte, int, error) {
+	if c.whole {
+		return c.encodeWhole(f, budget)
+	}
 	n := c.cols * c.rows
 	key := c.key
 	if key {
@@ -145,8 +157,79 @@ func (c *tileCodec) encode(f []byte, budget int) ([]byte, int, error) {
 	return pkt, len(tiles), nil
 }
 
-// packet builds the wire packet carrying tiles (in grid order) of frame f.
+// encodeWhole sends every tile, the quality following the budget: down a step when a frame is over it, at once if far
+// over; up a step when frames have had room to spare for a while (a change costs the new tables, so not often).
+func (c *tileCodec) encodeWhole(f []byte, budget int) ([]byte, int, error) {
+	all := make([]int, c.cols*c.rows)
+	for i := range all {
+		all[i] = i
+	}
+	pkt, err := c.packet(f, all, c.key)
+	if err != nil {
+		return nil, 0, err
+	}
+	c.sinceQ++
+	switch {
+	case len(pkt) > budget*3/2 && c.quality > minQ: // far over: this frame again, lower
+		c.quality = max(minQ, c.quality-10)
+		c.sinceQ = 0
+		if pkt, err = c.packet(f, all, c.key); err != nil {
+			return nil, 0, err
+		}
+	case len(pkt) > budget && c.quality > minQ && c.sinceQ > 3:
+		c.quality = max(minQ, c.quality-5)
+		c.sinceQ = 0
+	case len(pkt) < budget*3/4 && c.quality < c.maxQ && c.sinceQ > 30:
+		c.quality = min(c.maxQ, c.quality+5)
+		c.sinceQ = 0
+	}
+	for len(pkt) > videoMax && c.quality > minQ { // more than the board holds: lower until it fits
+		c.quality = max(minQ, c.quality-10)
+		c.sinceQ = 0
+		if pkt, err = c.packet(f, all, c.key); err != nil {
+			return nil, 0, err
+		}
+	}
+	c.seq++
+	c.key = false
+	return pkt, len(all), nil
+}
+
+// packet builds the wire packet carrying tiles (in grid order) of frame f: the strip as two JPEGs, its top rows and
+// the rest, which the board decodes on its two cores at once.
 func (c *tileCodec) packet(f []byte, tiles []int, key bool) ([]byte, error) {
+	srows := (len(tiles) + c.cols - 1) / c.cols
+	top := min(len(tiles), (srows+1)/2*c.cols)
+	tables, part1, err := c.strip(f, tiles[:top])
+	if err != nil {
+		return nil, err
+	}
+	key = key || !bytes.Equal(tables, c.tables) // new tables (the quality moved): the board must have them
+	c.tables = tables
+	var part2 []byte
+	if top < len(tiles) {
+		if _, part2, err = c.strip(f, tiles[top:]); err != nil {
+			return nil, err
+		}
+	}
+	bitmap := make([]byte, (c.cols*c.rows+7)/8)
+	for _, t := range tiles {
+		bitmap[t/8] |= 1 << (t % 8)
+	}
+	var flags byte
+	if key {
+		flags = 1
+		part1 = append(append([]byte{0xFF, 0xD8}, tables...), part1[2:]...)
+	}
+	p := append([]byte{'T', byte(c.k), byte(c.cols), byte(c.rows), flags, c.seq + 1}, bitmap...)
+	p = append(p, byte(len(part1)), byte(len(part1)>>8))
+	p = append(p, part1...)
+	return append(p, part2...), nil
+}
+
+// strip encodes tiles (in grid order) of frame f side by side, cols to a row, as a JPEG without its tables (SOI, SOF,
+// SOS, data), and says what the tables were.
+func (c *tileCodec) strip(f []byte, tiles []int) (tables, jpg []byte, err error) {
 	srows := (len(tiles) + c.cols - 1) / c.cols
 	img := image.NewRGBA(image.Rect(0, 0, c.cols*tile, srows*tile))
 	for s, t := range tiles {
@@ -162,32 +245,13 @@ func (c *tileCodec) packet(f []byte, tiles []int, key bool) ([]byte, error) {
 	}
 	var j bytes.Buffer
 	if err := jpeg.Encode(&j, img, &jpeg.Options{Quality: c.quality}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tables, sof, rest, err := splitJPEG(j.Bytes())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if c.tables == nil || key {
-		c.tables = tables
-	} else if !bytes.Equal(tables, c.tables) {
-		return nil, errors.New("the JPEG tables changed mid-stream")
-	}
-	bitmap := make([]byte, (c.cols*c.rows+7)/8)
-	for _, t := range tiles {
-		bitmap[t/8] |= 1 << (t % 8)
-	}
-	var flags byte
-	if key {
-		flags = 1
-	}
-	p := append([]byte{'T', byte(c.k), byte(c.cols), byte(c.rows), flags, c.seq + 1}, bitmap...)
-	p = append(p, 0xFF, 0xD8)
-	if key {
-		p = append(p, tables...)
-	}
-	p = append(p, sof...)
-	return append(p, rest...), nil
+	return tables, append(append([]byte{0xFF, 0xD8}, sof...), rest...), nil
 }
 
 // splitJPEG cuts a baseline JPEG into its tables (DQT, DHT: the same for every frame of a quality), its frame header

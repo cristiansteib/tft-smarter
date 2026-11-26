@@ -46,24 +46,25 @@ tft-esp screen gpu                # show a screen: home cores processes memory g
 tft-esp bright 40                 # 10..100 %, kept on the board (-bright N sets it at every connection)
 tft-esp shot shot.png             # a pixel-exact screenshot, over USB or WiFi
 tft-esp touch tap 82 108          # a virtual finger: tap X Y, long X Y, swipe X Y DX DY
-tft-esp video --fps 60 clip.mp4   # play a video (a file, a URL through yt-dlp, or "test"): --width --q --kbps --secs
+tft-esp video clip.mp4            # play a video (a file, a URL through yt-dlp, or "test"): --fps --width --q --delta --secs
 ```
 
-**Video** goes over USB, whose chip here (a CP2102) tops out at 921600 baud, about 90 KB/s. That is 1.5 KB a frame
-at 60 fps, too little for whole frames, so only what changed is sent. The picture is cut into 16x16 tiles; each frame
-carries the tiles whose picture moved, packed into one small JPEG, and the board decodes just those, straight to the
-panel by DMA. When too much moves at once, the tiles that changed most go first and the rest a frame or two later, so
-the frame rate holds. Playback keeps real time: frames the board has no room for are skipped. Measured on a concert
-video:
+**Video** goes over USB, whose chip here (a CP2102) tops out at 921600 baud: about 80 KB/s in practice, 2.6 KB a
+frame at 30 fps. ffmpeg scales each frame to 240x144 (drawn doubled) and the PC sends it as two small JPEGs, the top
+and the bottom, which the board decodes on its two cores at once and draws straight to the panel (33 ms a frame). The
+JPEG quality follows the link: it steps down when frames are busy and back up when there is room, so every frame is
+whole and the rate holds. Playback keeps real time, skipping frames the board has no room for. Measured:
 
-| `--width` | `--fps` | `--q` | on screen | a packet | tiles | arrives in | drawn in |
-|---|---|---|---|---|---|---|---|
-| 240 (drawn doubled) | 60 | 40 | 56 fps | 1.1 KB | 35 of 150 | 13 ms | 15 ms |
-| 480 (sharp) | 25 | 40 | 24 fps | 2.8 KB | 108 of 600 | 34 ms | 31 ms |
+| video | `--fps` | on screen | a frame | arrives in | drawn in |
+|---|---|---|---|---|---|
+| a concert | 30 | 28 fps | 2.3 KB | 28 ms | 33 ms |
+| an F1 onboard lap (very detailed) | 30 | 26 fps | 3.0 KB | 37 ms | 34 ms |
 
-A URL is fetched with yt-dlp into `~/.cache/tft-esp/video` (when the installed yt-dlp is too old for YouTube, the
-latest is run through `uvx`). While a video plays, the dashboard pauses and lends its two drawing tiles as frame
-buffers, and the metrics wait; it all comes back 1.5 s after the last frame.
+`--width 480` is sharp but slower (it decodes four times the pixels). `--delta` sends only the tiles that changed:
+57 fps on calm pictures (screens, slides, a concert stage), but on fast camera moves the tiles that wait their turn
+show as squares. A URL is fetched with yt-dlp into `~/.cache/tft-esp/video` (when the installed yt-dlp is too old for
+YouTube, the latest is run through `uvx`). While a video plays, the dashboard pauses and lends its two drawing tiles
+as frame buffers, and the metrics wait; it all comes back 1.5 s after the last frame.
 
 `tft-notify` works as before and reaches every running screen; `TFT_DAEMON=tft-esp tft-notify ...` targets one.
 ESP32 extras: `-i ICON`, `--chart 1,2,3`, `-B Label` (buttons), and pages:

@@ -4,7 +4,8 @@
 #pragma once
 #include <Arduino.h>
 
-void linkStart();                                 // call once from setup(), after Serial.begin
+void linkAlloc();                                 // setup(): the model (55 KB in one piece), early
+void linkStart();                                 // setup(): WiFi and the link task, last
 void linkSend(const char *line);                  // queue one JSON line for the PC (any core, newline added)
 void linkSendBlocking(const char *line);          // the same, waiting for room instead of dropping (screenshots)
 extern volatile bool shotWanted;                  // the PC asked for a screenshot (tft-esp shot)

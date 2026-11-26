@@ -22,7 +22,8 @@ board, so they run at the display's frame rate whatever the link does.
 | `touch` | `tft-esp touch` | a virtual finger: `x`, `y`, moved by `dx`, `dy` over `ms`, then lifted |
 
 **Video** is the one binary message: the byte 0x02 where a line would start, the packet's length in 3 bytes (little
-endian), then the packet (at most 17 KB), no newline. A packet carries the 16x16 tiles of the picture that changed:
+endian), then the packet (at most 9 KB), no newline. A packet carries 16x16 tiles of the picture: all of them (the
+default), or only those that changed (`tft-esp video --delta`):
 
 | bytes | |
 |---|---|
@@ -32,11 +33,12 @@ endian), then the packet (at most 17 KB), no newline. A packet carries the 16x16
 | 1 | flags: 1 = it carries the JPEG tables (the first packet, and after a lost one) |
 | 1 | its number, repeated in the answer |
 | cols x rows / 8 | which tiles it carries, one bit each, LSB first, row by row |
-| rest | one JPEG (baseline, 4:2:0): those tiles side by side, `cols` to a row, in grid order |
+| 2 | the first JPEG's length (LE) |
+| rest | two JPEGs (baseline, 4:2:0): those tiles side by side, `cols` to a row, in grid order; the first holds the top rows, the second the rest (it may be empty). The board decodes them on its two cores at once. |
 
-The JPEG's tables (DQT, DHT) come only with flag 1, before its SOF; the board keeps them, and the other packets leave
-them out (SOI, SOF, SOS, data). The board answers each packet with `vack` once it is drawn; the PC keeps two in flight,
-so one arrives while the other is drawn (`tft-esp video`).
+The JPEG tables (DQT, DHT) come only with flag 1, in the first JPEG before its SOF: when the quality changes, and after
+a lost packet. The board keeps the last ones, and every other JPEG leaves them out (SOI, SOF, SOS, data). The board
+answers each packet with `vack` once it is drawn; the PC keeps two in flight, so one arrives while the other is drawn.
 
 `m`: `cpu` % · `cores` [% per core] · `ram` % · `swap` % · `ct` CPU °C · `gpu` % · `gt` GPU °C · `vram` % ·
 `gw` / `gl` GPU watts / limit · `dn` / `up` bit/s · `load` [1, 5, 15 min] · `time` "HH:MM:SS" · `upt` uptime s.

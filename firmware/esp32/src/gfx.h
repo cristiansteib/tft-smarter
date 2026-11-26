@@ -102,4 +102,3 @@ extern bool shotMode;
 // (useful in a dark room, or for a camera pointed at the screen).
 void gfxSetBright(uint8_t pct);
 uint8_t gfxBright();
-void shotEnd();   // frees the screenshot buffers

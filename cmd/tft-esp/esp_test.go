@@ -274,9 +274,9 @@ func TestVideoFraming(t *testing.T) {
 	}
 }
 
-// decodeTiles reads a codec packet back: the bitmap's tiles, and the strip's picture (the tables put back as the
-// board does when they are left out).
-func decodeTiles(t *testing.T, c *tileCodec, p []byte) ([]int, image.Image) {
+// decodeTiles reads a codec packet back: the bitmap's tiles, and the strip's two pictures (the tables put back as
+// the board does).
+func decodeTiles(t *testing.T, c *tileCodec, p []byte) ([]int, []image.Image) {
 	t.Helper()
 	if p[0] != 'T' || int(p[1]) != c.k || int(p[2]) != c.cols || int(p[3]) != c.rows {
 		t.Fatalf("header % x", p[:5])
@@ -289,19 +289,34 @@ func decodeTiles(t *testing.T, c *tileCodec, p []byte) ([]int, image.Image) {
 			tiles = append(tiles, i)
 		}
 	}
-	j := p[hdr:]
-	if p[4]&1 == 0 {
-		j = append(append([]byte{0xFF, 0xD8}, c.tables...), j[2:]...)
+	len1 := int(p[hdr]) | int(p[hdr+1])<<8
+	parts := [][]byte{p[hdr+2 : hdr+2+len1], p[hdr+2+len1:]}
+	var imgs []image.Image
+	for i, j := range parts {
+		if len(j) == 0 {
+			continue
+		}
+		if i == 1 || p[4]&1 == 0 {
+			j = append(append([]byte{0xFF, 0xD8}, c.tables...), j[2:]...)
+		}
+		img, err := jpeg.Decode(bytes.NewReader(j))
+		if err != nil {
+			t.Fatalf("part %d: %v", i, err)
+		}
+		imgs = append(imgs, img)
 	}
-	img, err := jpeg.Decode(bytes.NewReader(j))
-	if err != nil {
-		t.Fatalf("strip: %v", err)
+	return tiles, imgs
+}
+
+func stripTiles(imgs []image.Image) (n int) {
+	for _, m := range imgs {
+		n += m.Bounds().Dx() / tile * (m.Bounds().Dy() / tile)
 	}
-	return tiles, img
+	return n
 }
 
 func TestTileCodec(t *testing.T) {
-	c := newTileCodec(64, 32, 2, 60) // 4 x 2 tiles
+	c := newTileCodec(64, 32, 2, 60, false) // 4 x 2 tiles
 	f := make([]byte, 64*32*3)
 	for i := range f {
 		f[i] = byte(i * 7)
@@ -310,8 +325,8 @@ func TestTileCodec(t *testing.T) {
 	if err != nil || n != 8 || p[4] != 1 {
 		t.Fatalf("key frame: %d tiles, flags %x, %v", n, p[4], err)
 	}
-	if tiles, img := decodeTiles(t, c, p); len(tiles) != 8 || img.Bounds().Dx() != 64 || img.Bounds().Dy() != 32 {
-		t.Fatalf("key frame: %v %v", tiles, img.Bounds())
+	if tiles, imgs := decodeTiles(t, c, p); len(tiles) != 8 || len(imgs) != 2 || stripTiles(imgs) != 8 {
+		t.Fatalf("key frame: %v, %d parts", tiles, len(imgs))
 	}
 	if p, _, _ := c.encode(f, 1000); p != nil {
 		t.Fatal("a still frame is sent")
@@ -327,11 +342,11 @@ func TestTileCodec(t *testing.T) {
 	if err != nil || n != 1 || p[4] != 0 || len(p) > 300 {
 		t.Fatalf("one tile: %d tiles, flags %x, %d bytes, %v", n, p[4], len(p), err)
 	}
-	tiles, img := decodeTiles(t, c, p)
-	if len(tiles) != 1 || tiles[0] != 6 {
-		t.Fatalf("tiles %v", tiles)
+	tiles, imgs := decodeTiles(t, c, p)
+	if len(tiles) != 1 || tiles[0] != 6 || len(imgs) != 1 {
+		t.Fatalf("tiles %v, %d parts", tiles, len(imgs))
 	}
-	if r, g, b, _ := img.At(8, 8).RGBA(); r>>8 < 240 || g>>8 < 240 || b>>8 < 240 {
+	if r, g, b, _ := imgs[0].At(8, 8).RGBA(); r>>8 < 240 || g>>8 < 240 || b>>8 < 240 {
 		t.Fatalf("the tile is not white: %d %d %d", r>>8, g>>8, b>>8)
 	}
 	for i := range g { // everything moves, little room: the budget holds
@@ -358,7 +373,7 @@ func TestVideoTestCard(t *testing.T) {
 }
 
 func TestTileCodecSplitsAWholeFrame(t *testing.T) {
-	c := newTileCodec(480, 320, 1, 40) // 600 tiles of noise: far more than one packet holds
+	c := newTileCodec(480, 320, 1, 40, false) // 600 tiles of noise: far more than one packet holds
 	f := make([]byte, 480*320*3)
 	seed := uint32(1)
 	for i := range f {
@@ -371,7 +386,7 @@ func TestTileCodecSplitsAWholeFrame(t *testing.T) {
 			t.Fatalf("only %d tiles in 20 packets", len(covered))
 		}
 		p, n, err := c.encode(f, 3000)
-		if err != nil || p == nil || len(p) > videoMax || (p[4]&1 == 1) != (i == 0) {
+		if err != nil || p == nil || len(p) > 8*1024+600 || (p[4]&1 == 1) != (i == 0) {
 			t.Fatalf("packet %d: %d tiles, %d bytes, flags %x, %v", i, n, len(p), p[4], err)
 		}
 		tiles, _ := decodeTiles(t, c, p)
@@ -381,6 +396,28 @@ func TestTileCodecSplitsAWholeFrame(t *testing.T) {
 	}
 	if p, _, _ := c.encode(f, 3000); p != nil {
 		t.Fatal("the frame is all sent, yet more comes")
+	}
+}
+
+func TestWholeFramesFitTheBudget(t *testing.T) {
+	c := newTileCodec(240, 144, 2, 90, true)
+	f := make([]byte, 240*144*3)
+	seed := uint32(7)
+	for n := 0; n < 40; n++ { // noise: the hardest picture there is
+		for i := range f {
+			seed = seed*1664525 + 1013904223
+			f[i] = byte(seed >> 24)
+		}
+		p, tiles, err := c.encode(f, 3000)
+		if err != nil || tiles != 135 || len(p) > videoMax {
+			t.Fatalf("frame %d: %d tiles, %d bytes, %v", n, tiles, len(p), err)
+		}
+		if _, imgs := decodeTiles(t, c, p); stripTiles(imgs) < 135 {
+			t.Fatalf("frame %d: the strip holds %d tiles", n, stripTiles(imgs))
+		}
+	}
+	if c.quality >= 90 {
+		t.Fatal("the quality never went down")
 	}
 }
 

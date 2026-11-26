@@ -3,16 +3,19 @@
 #include "hw.h"
 #include "link.h"
 #include "ui.h"
+#include "video.h"
 
 void setup() {
   Serial.setRxBufferSize(4096);
   Serial.begin(921600);   // 8x the old link: room for video frames and quick screenshots
   linkUartWatch();
   hwInit();
-  // The big blocks first, while the heap is in one piece: the UI's tiles and chart buffers, then the model (in
-  // linkStart), and only then WiFi, whose many small buffers would otherwise leave no room for them, or leave the
-  // heap in pieces too small for lwIP's send buffers (a TCP client then gets nothing: EAGAIN on every send).
+  // The heap, biggest blocks first while it is in one piece: the UI's tiles and chart buffers, the model (55 KB), the
+  // video decoder's stack, and only then WiFi, whose many small buffers would otherwise leave
+  // no room for them, or leave the heap in pieces too small for lwIP's send buffers (EAGAIN on every send).
   uiBegin();
+  linkAlloc();
+  videoBegin();
   linkStart();
   if (!touchCalibrated()) touchCalibrate();
 }

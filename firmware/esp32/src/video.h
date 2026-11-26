@@ -8,6 +8,7 @@
 
 #define VIDEO_SEQ_AT 5               // the packet's number: its 6th byte
 
+void videoBegin();                   // at boot, before WiFi: the second core's decoder
 uint8_t *videoClaim(uint32_t len);   // core 0: where to write a frame of len bytes (nullptr: no room, skip it)
 void videoRefused(uint8_t seq);      // core 0: a skipped packet is over: the PC hears it was refused
 void videoCommit(uint32_t rxMs);     // core 0: the frame is complete (rxMs: how long it took to arrive)

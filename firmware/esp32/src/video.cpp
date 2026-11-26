@@ -21,7 +21,11 @@ static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 #define TILE 16
 #define MAX_TILES (480 / TILE * 320 / TILE)
 #define DMA_PX (2 * TILE * 2 * TILE)                       // one decoded block (16x16 at most), doubled
-#define VIDEO_TAIL (2 * DMA_PX * 2 + MAX_TILES * 2)
+#define POOL 3900                                          // TJpgDec's working memory
+// a slot's workspace: two DMA buffers for each core, the tile positions, the second core's decoder pool
+#define TAIL_DMA (4 * DMA_PX * 2)
+#define TAIL_AT (MAX_TILES * 2)
+#define VIDEO_TAIL (TAIL_DMA + TAIL_AT + POOL)
 
 static Slot *writingSlot;
 
@@ -53,29 +57,32 @@ void videoAbort() {
   portEXIT_CRITICAL(&mux);
 }
 
-// ---- a frame: the tiles that changed (see PROTOCOL.md) ----
-// 'T', scale, cols, rows, flags (1: key frame), its number, a bitmap of the tiles it carries (cols x rows, LSB first),
-// then one
-// JPEG: those tiles side by side, cols to a row. A key frame's JPEG is whole; the others leave out the tables
-// (quantisation and Huffman), which the key frame's are kept for: a third of a small frame otherwise.
+// ---- a packet: tiles of the picture (see PROTOCOL.md) ----
+// 'T', scale, cols, rows, flags (1: carries the JPEG tables), its number, a bitmap of the tiles it carries (cols x
+// rows, LSB first), the first JPEG's length (2 bytes, LE), then two JPEGs: the tiles side by side, cols to a row, in
+// grid order, the top rows in the first and the rest in the second (which may be empty). Each core decodes one, so a
+// frame takes about half the time. Only the first may carry the tables; the board keeps them for the packets after.
 //
-// Decoding is TJpgDec from a pool we keep (LovyanGFX's drawJpg takes 3.9 KB of the heap a frame, which fails often
+// Decoding is TJpgDec from pools we keep (LovyanGFX's drawJpg takes 3.9 KB of the heap a frame, which fails often
 // here). Each block it yields is turned into the panel's pixels here, doubled when the scale is 2, and sent by DMA
-// while the next is decoded.
-static uint8_t pool[3900];
+// while the next is decoded; the two cores take turns on the bus.
+static uint8_t pool[POOL];
 static uint8_t tables[640];
 static uint16_t tablesLen;
+static SemaphoreHandle_t busLock;
 
-struct Frame {
-  const uint8_t *hdr, *jpg; uint32_t jpgLen, pos;    // the JPEG is read as SOI, tables, rest when they are left out
+struct Part {
+  const uint8_t *jpg; uint32_t jpgLen, pos;          // read as SOI, tables, the rest when it has none of its own
   bool abbreviated;
-  int k, cols, x0, y0, ntiles;
+  int k, cols, x0, y0, ntiles, base;                 // base: the first strip tile this part holds
   const uint16_t *at;                                // where each tile of the strip goes, as a grid index
   lgfx::swap565_t *dma[2]; uint8_t flip;
+  uint8_t *pool;
+  bool ok;
 };
 
 static uint32_t jpgIn(void *dev, uint8_t *buf, uint32_t len) {
-  Frame *f = (Frame *)dev;
+  Part *f = (Part *)dev;
   uint32_t total = f->jpgLen + (f->abbreviated ? tablesLen : 0), done = 0;
   len = min(len, total - f->pos);
   while (done < len) {
@@ -92,13 +99,13 @@ static uint32_t jpgIn(void *dev, uint8_t *buf, uint32_t len) {
 }
 
 static uint32_t jpgOut(void *dev, void *bitmap, JRECT *r) {
-  Frame *f = (Frame *)dev;
+  Part *f = (Part *)dev;
   int w = r->right - r->left + 1, h = r->bottom - r->top + 1;
-  int t = (r->top / TILE) * f->cols + r->left / TILE;  // which tile of the strip
-  if (t >= f->ntiles) return 1;                        // the strip's padding
+  int t = f->base + (r->top / TILE) * f->cols + r->left / TILE;   // which tile of the strip
+  if (t >= f->ntiles) return 1;                                   // the strip's padding
   int gx = (f->at[t] % f->cols) * TILE + r->left % TILE, gy = (f->at[t] / f->cols) * TILE + r->top % TILE;
   const lgfx::bgr888_t *px = (const lgfx::bgr888_t *)bitmap;
-  lgfx::swap565_t *out = f->dma[f->flip ^= 1];         // the other one may still be going out
+  lgfx::swap565_t *out = f->dma[f->flip ^= 1];        // the other one may still be going out
   int k = f->k, W = w * k;
   for (int y = 0; y < h; y++) {
     lgfx::swap565_t *row = out + y * k * W;
@@ -108,11 +115,36 @@ static uint32_t jpgOut(void *dev, void *bitmap, JRECT *r) {
     }
     for (int i = 1; i < k; i++) memcpy(row + i * W, row, W * sizeof *row);
   }
+  xSemaphoreTake(busLock, portMAX_DELAY);
   lcd.pushImageDMA(f->x0 + gx * k, f->y0 + gy * k, W, h * k, out);
+  xSemaphoreGive(busLock);
   return 1;
 }
 
-// Keeps a key frame's tables (every segment before its SOF).
+static bool decodePart(Part *f) {
+  lgfxJdec jd;
+  if (lgfx_jd_prepare(&jd, jpgIn, f->pool, POOL, f) != JDR_OK) return false;
+  return lgfx_jd_decomp(&jd, jpgOut, 0) == JDR_OK;
+}
+
+// The second core's decoder: a task on core 0 (beside the link, which only needs moments), woken per frame. Its
+// stack is taken from the heap at boot (videoBegin), when 4 KB in one piece still exist (static memory is full), and
+// the task starts with the first video: started during setup, it kept the board from booting.
+#define HELPER_STACK 4096
+static Part *job;
+static SemaphoreHandle_t jobGo, jobDone;
+static StackType_t *helperStack;
+static StaticTask_t helperTask;
+static bool helperUp;
+static void helper(void *) {
+  for (;;) {
+    xSemaphoreTake(jobGo, portMAX_DELAY);
+    job->ok = decodePart(job);
+    xSemaphoreGive(jobDone);
+  }
+}
+
+// Keeps a JPEG's tables (every segment before its SOF).
 static bool keepTables(const uint8_t *j, uint32_t n) {
   uint32_t i = 2;
   while (i + 4 <= n && j[i] == 0xFF && j[i + 1] != 0xC0) i += 2 + (j[i + 2] << 8 | j[i + 3]);
@@ -122,38 +154,67 @@ static bool keepTables(const uint8_t *j, uint32_t n) {
   return true;
 }
 
+// Where the top part ends: the first JPEG's height, in strip tiles.
+static int jpegTiles(const uint8_t *j, uint32_t n, int cols) {
+  for (uint32_t i = 2; i + 9 < n && j[i] == 0xFF;) {
+    if (j[i + 1] == 0xC0) return (j[i + 5] << 8 | j[i + 6]) / TILE * cols;
+    i += 2 + (j[i + 2] << 8 | j[i + 3]);
+  }
+  return -1;
+}
+
 static bool drawFrame(uint8_t *p, uint32_t n) {
-  if (n < VIDEO_SEQ_AT + 2 || p[0] != 'T') return false;
-  Frame f = {};
-  f.k = p[1]; f.cols = p[2];
-  int rows = p[3], bits = f.cols * rows;
+  const uint32_t H = VIDEO_SEQ_AT + 1;
+  if (n < H + 3 || p[0] != 'T') return false;
+  int k = p[1], cols = p[2], rows = p[3], bits = cols * rows;
   bool key = p[4] & 1;
-  uint32_t hdr = VIDEO_SEQ_AT + 1 + (bits + 7) / 8;
-  if (f.k < 1 || f.k > 2 || !bits || bits > MAX_TILES || f.cols * TILE * f.k > 480 || rows * TILE * f.k > 320 || hdr >= n) return false;
+  uint32_t hdr = H + (bits + 7) / 8;
+  if (k < 1 || k > 2 || !bits || bits > MAX_TILES || cols * TILE * k > 480 || rows * TILE * k > 320 || hdr + 2 >= n) return false;
+  uint32_t len1 = p[hdr] | p[hdr + 1] << 8;
+  const uint8_t *j1 = p + hdr + 2, *j2 = j1 + len1;
+  if (hdr + 2 + len1 > n) return false;
+  uint32_t len2 = n - (hdr + 2 + len1);
+
   uint8_t *tail = p + cap - VIDEO_TAIL;               // this slot's workspace
-  f.dma[0] = (lgfx::swap565_t *)tail; f.dma[1] = f.dma[0] + DMA_PX;
-  uint16_t *at = (uint16_t *)(tail + 2 * DMA_PX * 2);
-  for (int i = 0; i < bits; i++) if (p[VIDEO_SEQ_AT + 1 + i / 8] >> (i % 8) & 1) at[f.ntiles++] = i;
-  f.at = at;
-  f.jpg = p + hdr; f.jpgLen = n - hdr;
-  if (key && !keepTables(f.jpg, f.jpgLen)) return false;
-  f.abbreviated = !key;
-  if (f.abbreviated && !tablesLen) return false;      // no key frame yet
-  f.x0 = (480 - f.cols * TILE * f.k) / 2;
-  f.y0 = (320 - rows * TILE * f.k) / 2;
-  lgfxJdec jd;
-  if (lgfx_jd_prepare(&jd, jpgIn, pool, sizeof pool, &f) != JDR_OK) return false;
+  lgfx::swap565_t *dma = (lgfx::swap565_t *)tail;
+  uint16_t *at = (uint16_t *)(tail + TAIL_DMA);
+  int ntiles = 0;
+  for (int i = 0; i < bits; i++) if (p[H + i / 8] >> (i % 8) & 1) at[ntiles++] = i;
+  if (key && !keepTables(j1, len1)) return false;
+  if (!tablesLen) return false;                       // no tables yet: the first packet was lost
+  Part top = {j1, len1, 0, !key, k, cols, (480 - cols * TILE * k) / 2, (320 - rows * TILE * k) / 2, ntiles, 0, at,
+              {dma, dma + DMA_PX}, 0, pool, false};
+  Part bottom = top;                                   // base: from the top part's height, below
+  bottom.jpg = j2; bottom.jpgLen = len2; bottom.abbreviated = true;
+  bottom.dma[0] = dma + 2 * DMA_PX; bottom.dma[1] = dma + 3 * DMA_PX;
+  bottom.pool = tail + TAIL_DMA + TAIL_AT;
+  if (len2) {
+    int split = jpegTiles(j1, len1, cols);
+    if (split <= 0) return false;
+    bottom.base = split;
+  }
   lcd.startWrite();
-  bool ok = lgfx_jd_decomp(&jd, jpgOut, 0) == JDR_OK;
+  bool both = len2 && helperUp;                       // no second decoder (no memory for it): this core does both
+  if (both) { job = &bottom; xSemaphoreGive(jobGo); }
+  top.ok = decodePart(&top);
+  if (both) xSemaphoreTake(jobDone, portMAX_DELAY);
+  else if (len2) bottom.ok = decodePart(&bottom);
   lcd.endWrite();
   lcd.waitDMA();                                       // the slot is given back next: nothing may still read it
-  return ok;
+  return top.ok && (!len2 || bottom.ok);
+}
+
+void videoBegin() {
+  busLock = xSemaphoreCreateMutex(); jobGo = xSemaphoreCreateBinary(); jobDone = xSemaphoreCreateBinary();
+  helperStack = (StackType_t *)malloc(HELPER_STACK);
 }
 
 bool videoPlaying() { return state != OFF; }
 
 bool videoShow() {
   if (state == WANTED) {                        // lend the tiles: the dashboard stops until the video ends
+    if (!helperUp && helperStack)
+      helperUp = xTaskCreateStaticPinnedToCore(helper, "jpeg", HELPER_STACK, nullptr, 1, helperStack, &helperTask, 0);
     for (int i = 0; i < 2; i++) { slot[i].buf = gfxScratch(i, cap); slot[i].ready = slot[i].writing = false; }
     lcd.fillScreen(TFT_BLACK);
     tablesLen = 0;

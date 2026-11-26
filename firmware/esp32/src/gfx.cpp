@@ -28,17 +28,19 @@ static void dimTile(Spr &s, int w, int h) {
     }
   }
 }
-static void *shotBufs[2];
-void shotEnd() { free(shotBufs[0]); free(shotBufs[1]); shotBufs[0] = shotBufs[1] = nullptr; }
+// A screenshot's buffers (~1.7 KB), made at boot and kept: later the heap may have no piece that big (WiFi leaves it
+// in crumbs).
+#define SHOT_LINE (240 * 4 + 128)
+static uint8_t *shotRle;
+static char *shotLine;
 
 // one tile, 4 rows at a time: runs of (count, colour high byte, colour low byte), base64, in a JSON line
 static void shotTile(Spr &s, int tx, int ty, int w, int h) {
   const uint16_t *buf = (const uint16_t *)s.getBuffer();
   int W = s.width();
-  const int ROWS = 1;   // one row per line (~1 KB of buffers): the heap may not have more in one piece
-  const size_t LINE = 240 * ROWS * 4 + 128;         // the buffers live only while a screenshot is taken (shotEnd frees them)
-  if (!shotBufs[0]) { shotBufs[0] = malloc(240 * ROWS * 3); shotBufs[1] = malloc(LINE); }
-  uint8_t *rle = (uint8_t *)shotBufs[0]; char *line = (char *)shotBufs[1];
+  const int ROWS = 1;   // one row per line
+  const size_t LINE = SHOT_LINE;
+  uint8_t *rle = shotRle; char *line = shotLine;
   if (!rle || !line) {
     Serial.printf("SHOT no memory: largest free block %u\n", (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     return;
@@ -71,7 +73,9 @@ uint8_t *gfxScratch(int i, size_t &cap) {
 
 void gfxBegin() {
   for (auto &t : tiles) { t.setColorDepth(16); t.createSprite(TW, TH); }
+  shotRle = (uint8_t *)malloc(240 * 3); shotLine = (char *)malloc(SHOT_LINE);
 }
+
 
 void paint(const Rect &r, uint16_t bg, Layer *layers, void **ctx, int n) {
   if (r.empty()) return;
@@ -126,25 +130,14 @@ float easeInOut(float t) { t = clamp01(t); return t < 0.5f ? 4 * t * t * t : 1 -
 
 // Angle and distance of every pixel offset in one quadrant, computed once: the rings then need no atan2, no square
 // root and no division per pixel (the ESP32's FPU has none of the three in hardware).
-#define RL 72
-// one octant (x >= y) is enough: the other one mirrors it across the diagonal
-static uint16_t *angL, *distL;   // atan2(y, x) 0..16384 = 0..90 degrees; sqrt(x*x + y*y) * 64
+// One octant (x >= y) is enough: the other one mirrors it across the diagonal. angL: atan2(y, x), 0..16384 for 0..90
+// degrees; distL: sqrt(x*x + y*y) * 64. Made at build time (tools/ringlut.py): in flash, they cost no RAM.
+#include "ringlut.h"
 static inline int oct(int x, int y) { return x * (x + 1) / 2 + y; }   // x >= y
-static void ringTables() {
-  if (angL) return;
-  angL = (uint16_t *)malloc(sizeof(uint16_t) * oct(RL, 0));
-  distL = (uint16_t *)malloc(sizeof(uint16_t) * oct(RL, 0));
-  for (int x = 0; x < RL; x++)
-    for (int y = 0; y <= x; y++) {
-      angL[oct(x, y)] = (uint16_t)(atan2f(y, x) * (16384 / 1.57079633f) + 0.5f);
-      distL[oct(x, y)] = (uint16_t)(sqrtf(x * x + y * y) * 64 + 0.5f);
-    }
-}
 
 void ring(Spr &s, int ox, int oy, int cx, int cy, float rOut, float rIn, float frac, uint16_t track, uint16_t bg,
           ArcColor fill, void *ctx, bool glowHead) {
   const float START = 135.0f, SWEEP = 270.0f, DEG = 57.2957795f;
-  ringTables();
   frac = clamp01(frac);
   int W = s.width(), H, CW;
   {

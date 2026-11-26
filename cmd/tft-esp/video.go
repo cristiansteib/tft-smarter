@@ -23,24 +23,27 @@ import (
 // 3 bytes, the frame). The board decodes it straight onto the panel and answers {"t":"vack","ms":...}. Two packets are
 // in flight at most (the board has room for two): one arrives while the other is drawn.
 
-const videoMax = 17 * 1024 // a frame slot on the board, less the workspace it draws with
+const videoMax = 9400 // a frame slot on the board, less the workspace its two cores draw with
 
 type videoOpts struct {
 	Src     string
 	FPS     int     // frames a second, in real time: late frames are skipped
 	Width   int     // picture width: up to 240 is drawn doubled, up to 480 as is (a multiple of 16)
-	Quality int     // JPEG quality 1..100
+	Quality int     // JPEG quality 1..100 (whole frames: the most; it goes down when a frame does not fit)
+	Delta   bool    // only the tiles that changed (see tileCodec)
 	KBps    int     // what the link carries: each frame gets KBps/FPS
 	Secs    float64 // how much of it to send
 }
 
-// size is the picture the board gets: Width wide, as tall as the screen allows at its scale.
+// size is the picture the board gets: Width wide, 16:9 (in whole tiles, as the screen allows at its scale); another
+// shape is letterboxed into it.
 func (o videoOpts) size() (w, h, k int) {
 	k = 1
 	if o.Width <= 240 {
 		k = 2
 	}
-	return o.Width / tile * tile, 320 / k / tile * tile, k
+	w = o.Width / tile * tile
+	return w, min(320/k/tile*tile, (w*9/16+tile-1)/tile*tile), k
 }
 
 type videoStats struct {
@@ -232,7 +235,7 @@ func streamVideo(o videoOpts, sendRaw func([]byte) error) (videoStats, error) {
 	defer videoOn.Store(false)
 
 	w, h, k := o.size()
-	codec := newTileCodec(w, h, k, o.Quality)
+	codec := newTileCodec(w, h, k, o.Quality, !o.Delta)
 	budget := min(o.KBps*1024/o.FPS, videoMax-1024)
 	frames := &latestFrame{}
 	frames.cond = sync.NewCond(&frames.mu)

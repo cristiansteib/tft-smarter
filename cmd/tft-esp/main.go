@@ -117,14 +117,15 @@ func main() {
 // boardProto is the version of the board protocol this agent speaks.
 const boardProto = 1
 
-// videoCmd: tft-esp video [--fps N] [--width W] [--q Q] [--kbps K] [--secs S] SOURCE (a file, a URL, or "test").
+// videoCmd: tft-esp video [--fps N] [--width W] [--q Q] [--delta] [--kbps K] [--secs S] SOURCE (a file, a URL, or "test").
 func videoCmd(args []string) {
 	fs := flag.NewFlagSet("video", flag.ExitOnError)
 	o := videoOpts{}
 	fs.IntVar(&o.FPS, "fps", 30, "frames a second, in real time")
 	fs.IntVar(&o.Width, "width", 240, "picture width, a multiple of 16: up to 240 is drawn doubled (fast), up to 480 as is (sharp)")
-	fs.IntVar(&o.Quality, "q", 50, "JPEG quality: 1 (smallest) .. 100 (best)")
-	fs.IntVar(&o.KBps, "kbps", 85, "what the link carries, KB/s (USB: 85): each frame gets kbps/fps")
+	fs.IntVar(&o.Quality, "q", 70, "JPEG quality: 1 (smallest) .. 100 (best); whole frames go down from it when they do not fit")
+	fs.BoolVar(&o.Delta, "delta", false, "send only the tiles that changed: faster on calm pictures (screens, slides), squares on busy ones")
+	fs.IntVar(&o.KBps, "kbps", 78, "what the link carries, KB/s (USB: about 80): each frame gets kbps/fps")
 	fs.Float64Var(&o.Secs, "secs", 20, "how much of it to play")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "usage: tft-esp video [flags] FILE | URL | test")

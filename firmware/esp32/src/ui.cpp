@@ -277,7 +277,6 @@ void uiFrame() {
     shotMode = true;
     paint({0, 0, W, H}, col::BG, layers, ctxs, 3);
     shotMode = false;
-    shotEnd();
     linkSendBlocking("{\"t\":\"shot\",\"end\":true}");
   }
   loops++;
