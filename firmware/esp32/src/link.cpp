@@ -76,6 +76,9 @@ static void wifiStep() {
   if (serverUp) { serverUp = false; server.end(); client.stop(); clientUp = false; MDNS.end(); }
   uint32_t now = millis();
   if (wfT && now - wfT < 10000) return;           // give the attempt time
+  // Not while a video plays: a join blocks this task (the one reading USB) long enough for a frame's bytes to overflow
+  // the UART's buffer.
+  if (videoPlaying()) return;
   const char *ssid, *pass;
   pick(wfTry++ % candidates(), ssid, pass);
   WiFi.disconnect(false, true);
@@ -123,7 +126,7 @@ static void wifiCommand(const char *c) {
 // one line buffer per source: USB and the network can both be talking
 struct LineBuf {
   char b[LINE_MAX + 1]; size_t n; bool skip;
-  uint8_t vhdr; uint32_t vlen, vgot, vstart; uint8_t *vdst;   // a video packet: its length bytes, then the JPEG
+  uint8_t vhdr, vseq; uint32_t vlen, vgot, vstart; uint8_t *vdst;   // a video packet: its length bytes, then the frame
 };
 static volatile uint32_t uartErrors;   // bytes the UART lost (its buffer overflowed): in the hello line
 // A packet that has not finished in 1 s lost bytes on the way: dropped, so the stream finds its feet again.
@@ -142,7 +145,11 @@ static void feed(LineBuf &L, uint8_t c, bool usb) {
   }
   if (L.vlen) {                                  // its JPEG (dropped when there is nowhere to put it)
     if (L.vdst) L.vdst[L.vgot] = c;
-    if (++L.vgot == L.vlen) { if (L.vdst) videoCommit(millis() - L.vstart); L.vlen = 0; L.vdst = nullptr; }
+    if (L.vgot == VIDEO_SEQ_AT) L.vseq = c;      // its number, for the answer even when it is refused
+    if (++L.vgot == L.vlen) {
+      if (L.vdst) videoCommit(millis() - L.vstart); else videoRefused(L.vseq);
+      L.vlen = 0; L.vdst = nullptr;
+    }
     return;
   }
   if (c == 0x02 && L.n == 0) { L.vhdr = 3; L.vlen = 0; L.vstart = millis(); return; }   // a line never starts with 0x02: a video packet

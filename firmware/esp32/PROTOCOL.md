@@ -21,9 +21,22 @@ board, so they run at the display's frame rate whatever the link does.
 | `shot` | `tft-esp shot` | none: the board answers with its screen |
 | `touch` | `tft-esp touch` | a virtual finger: `x`, `y`, moved by `dx`, `dy` over `ms`, then lifted |
 
-**Video** is the one binary message: the byte 0x02 where a line would start, the frame's length in 3 bytes (little
-endian), then a JPEG of at most 16 KB, no newline. The board draws it scaled to the screen and answers `vack`; the PC
-sends the next frame after that answer (`tft-esp video`).
+**Video** is the one binary message: the byte 0x02 where a line would start, the packet's length in 3 bytes (little
+endian), then the packet (at most 17 KB), no newline. A packet carries the 16x16 tiles of the picture that changed:
+
+| bytes | |
+|---|---|
+| 1 | `T` |
+| 1 | scale: 2 draws each pixel as 2x2 (a picture up to 240x160), 1 as is (up to 480x320) |
+| 1, 1 | the picture's size in tiles: columns, rows |
+| 1 | flags: 1 = it carries the JPEG tables (the first packet, and after a lost one) |
+| 1 | its number, repeated in the answer |
+| cols x rows / 8 | which tiles it carries, one bit each, LSB first, row by row |
+| rest | one JPEG (baseline, 4:2:0): those tiles side by side, `cols` to a row, in grid order |
+
+The JPEG's tables (DQT, DHT) come only with flag 1, before its SOF; the board keeps them, and the other packets leave
+them out (SOI, SOF, SOS, data). The board answers each packet with `vack` once it is drawn; the PC keeps two in flight,
+so one arrives while the other is drawn (`tft-esp video`).
 
 `m`: `cpu` % · `cores` [% per core] · `ram` % · `swap` % · `ct` CPU °C · `gpu` % · `gt` GPU °C · `vram` % ·
 `gw` / `gl` GPU watts / limit · `dn` / `up` bit/s · `load` [1, 5, 15 min] · `time` "HH:MM:SS" · `upt` uptime s.
@@ -48,7 +61,7 @@ A page: `id` · `title` · `icon` · `color` · `w` [widgets]. A widget is
 | `hi` | on connect and every 5 s | `proto` (1), `fw`, `board` ("esp32"), `w`, `h`, `fps`, `heap`, `rssi` |
 | `btn` | a notice button is tapped | `id`, `b` (the button label) |
 | `dis` | a notice is dismissed on the screen | `id`, or `all`: true |
-| `vack` | a video frame is on the screen | `ms`: how long decoding and drawing it took |
+| `vack` | a video packet is on the screen | `s`: its number, `ms`: how long it took to draw (-1: no room, not drawn), `rx`: to arrive, `fail`: it could not be decoded |
 | `shot` | asked for a screenshot | `x`, `y`, `w`, `h` and `d`: runs of (count, colour hi, colour lo), base64; then `end`: true |
 
 ## USB only: plain-text commands

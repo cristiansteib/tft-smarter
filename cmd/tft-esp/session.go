@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -92,6 +93,7 @@ func session(w wire, how string) error {
 		bmu.Unlock()
 	}()
 
+	started := time.Now()
 	resend := make(chan struct{}, 1) // the board (re)started: send it everything again
 	errc := make(chan error, 1)
 	go func() { errc <- readBoard(w, resend) }()
@@ -155,6 +157,21 @@ func session(w wire, how string) error {
 		case <-tick.C:
 		}
 		now := time.Now()
+		// The board says hello every 5 s. Silence means the link is dead even though it looks open: something else
+		// opened the port (ModemManager probes serial ports when it restarts, which resets the board and changes the
+		// port's speed), or the network stalled. Reopening it is the cure.
+		bmu.Lock()
+		last := board.Seen
+		bmu.Unlock()
+		if last.Before(started) {
+			last = started
+		}
+		if now.Sub(last) > boardQuiet {
+			return fmt.Errorf("the board said nothing for %s", boardQuiet)
+		}
+		if videoOn.Load() { // a video has the link and the screen: the metrics would only slow it
+			continue
+		}
 
 		// live metrics, every tick
 		i, t := sysstat.CPUTimes()
@@ -226,6 +243,9 @@ func session(w wire, how string) error {
 	}
 }
 
+// boardQuiet is how long the board may say nothing before the link counts as dead: four of its hellos.
+const boardQuiet = 20 * time.Second
+
 // readBoard handles what the board sends until the link breaks.
 func readBoard(w wire, resend chan<- struct{}) error {
 	sc := bufio.NewScanner(w)
@@ -266,7 +286,7 @@ func readBoard(w wire, resend chan<- struct{}) error {
 			shotPart(m)
 		case "vack":
 			select {
-			case vacks <- vack{m.MS, m.RX, m.Fail}:
+			case vacks <- vack{m.Seq, m.MS, m.RX, m.Fail}:
 			default:
 			}
 		}

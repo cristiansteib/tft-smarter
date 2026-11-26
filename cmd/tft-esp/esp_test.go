@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"image"
+	"image/jpeg"
 	"net"
 	"os/exec"
 	"strings"
@@ -270,16 +272,73 @@ func TestVideoFraming(t *testing.T) {
 	if p[0] != 2 || p[1] != 9 || p[2] != 0 || p[3] != 0 || !bytes.Equal(p[4:], jpg) {
 		t.Fatalf("packet: % x", p)
 	}
-	stream := append(append([]byte{0, 0}, jpg...), jpg...) // junk before, then two frames back to back
-	r := bufio.NewReader(bytes.NewReader(stream))
-	for i := 0; i < 2; i++ {
-		got, err := nextJPEG(r)
-		if err != nil || !bytes.Equal(got, jpg) {
-			t.Fatalf("frame %d: % x %v", i, got, err)
+}
+
+// decodeTiles reads a codec packet back: the bitmap's tiles, and the strip's picture (the tables put back as the
+// board does when they are left out).
+func decodeTiles(t *testing.T, c *tileCodec, p []byte) ([]int, image.Image) {
+	t.Helper()
+	if p[0] != 'T' || int(p[1]) != c.k || int(p[2]) != c.cols || int(p[3]) != c.rows {
+		t.Fatalf("header % x", p[:5])
+	}
+	n := c.cols * c.rows
+	hdr := 6 + (n+7)/8
+	var tiles []int
+	for i := 0; i < n; i++ {
+		if p[6+i/8]>>(i%8)&1 == 1 {
+			tiles = append(tiles, i)
 		}
 	}
-	if _, err := nextJPEG(r); err == nil {
-		t.Fatal("the stream is over")
+	j := p[hdr:]
+	if p[4]&1 == 0 {
+		j = append(append([]byte{0xFF, 0xD8}, c.tables...), j[2:]...)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(j))
+	if err != nil {
+		t.Fatalf("strip: %v", err)
+	}
+	return tiles, img
+}
+
+func TestTileCodec(t *testing.T) {
+	c := newTileCodec(64, 32, 2, 60) // 4 x 2 tiles
+	f := make([]byte, 64*32*3)
+	for i := range f {
+		f[i] = byte(i * 7)
+	}
+	p, n, err := c.encode(f, 1000)
+	if err != nil || n != 8 || p[4] != 1 {
+		t.Fatalf("key frame: %d tiles, flags %x, %v", n, p[4], err)
+	}
+	if tiles, img := decodeTiles(t, c, p); len(tiles) != 8 || img.Bounds().Dx() != 64 || img.Bounds().Dy() != 32 {
+		t.Fatalf("key frame: %v %v", tiles, img.Bounds())
+	}
+	if p, _, _ := c.encode(f, 1000); p != nil {
+		t.Fatal("a still frame is sent")
+	}
+	g := append([]byte(nil), f...)
+	for y := 16; y < 32; y++ { // tile 6 (row 1, column 2) turns white
+		for x := 32; x < 48; x++ {
+			i := (y*64 + x) * 3
+			g[i], g[i+1], g[i+2] = 255, 255, 255
+		}
+	}
+	p, n, err = c.encode(g, 1000)
+	if err != nil || n != 1 || p[4] != 0 || len(p) > 300 {
+		t.Fatalf("one tile: %d tiles, flags %x, %d bytes, %v", n, p[4], len(p), err)
+	}
+	tiles, img := decodeTiles(t, c, p)
+	if len(tiles) != 1 || tiles[0] != 6 {
+		t.Fatalf("tiles %v", tiles)
+	}
+	if r, g, b, _ := img.At(8, 8).RGBA(); r>>8 < 240 || g>>8 < 240 || b>>8 < 240 {
+		t.Fatalf("the tile is not white: %d %d %d", r>>8, g>>8, b>>8)
+	}
+	for i := range g { // everything moves, little room: the budget holds
+		g[i] ^= 0x80
+	}
+	if p, n, _ = c.encode(g, 200); n == 0 || n == 8 || len(p) > 260 {
+		t.Fatalf("budget: %d tiles in %d bytes", n, len(p))
 	}
 }
 
@@ -287,13 +346,57 @@ func TestVideoTestCard(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("no ffmpeg")
 	}
-	var frames [][]byte
-	st, err := streamVideo(videoOpts{Src: "test", FPS: 10, Width: 160, Quality: 8, Secs: 1}, func(b []byte) error {
-		frames = append(frames, b)
-		vacks <- vack{ms: 5} // the board answers at once
+	var packets [][]byte
+	st, err := streamVideo(videoOpts{Src: "test", FPS: 20, Width: 240, Quality: 50, KBps: 85, Secs: 1}, func(b []byte) error {
+		packets = append(packets, b)
+		vacks <- vack{seq: int(b[4+5]), ms: 5} // the board answers at once
 		return nil
 	})
-	if err != nil || st.Frames < 8 || st.Frames != len(frames) || st.DecodeMs != 5 || frames[0][0] != 2 {
-		t.Fatalf("stats %+v err %v (%d sent)", st, err, len(frames))
+	if err != nil || st.Read < 18 || st.Updates != len(packets) || st.Updates < 10 || st.DecodeMs != 5 || packets[0][4] != 'T' {
+		t.Fatalf("stats %+v err %v (%d sent)", st, err, len(packets))
+	}
+}
+
+func TestTileCodecSplitsAWholeFrame(t *testing.T) {
+	c := newTileCodec(480, 320, 1, 40) // 600 tiles of noise: far more than one packet holds
+	f := make([]byte, 480*320*3)
+	seed := uint32(1)
+	for i := range f {
+		seed = seed*1664525 + 1013904223
+		f[i] = byte(seed >> 24)
+	}
+	covered := map[int]bool{}
+	for i := 0; len(covered) < 600; i++ {
+		if i == 20 {
+			t.Fatalf("only %d tiles in 20 packets", len(covered))
+		}
+		p, n, err := c.encode(f, 3000)
+		if err != nil || p == nil || len(p) > videoMax || (p[4]&1 == 1) != (i == 0) {
+			t.Fatalf("packet %d: %d tiles, %d bytes, flags %x, %v", i, n, len(p), p[4], err)
+		}
+		tiles, _ := decodeTiles(t, c, p)
+		for _, x := range tiles {
+			covered[x] = true
+		}
+	}
+	if p, _, _ := c.encode(f, 3000); p != nil {
+		t.Fatal("the frame is all sent, yet more comes")
+	}
+}
+
+func TestVideoNoticesLostPackets(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	n := 0
+	start := time.Now()
+	st, err := streamVideo(videoOpts{Src: "test", FPS: 20, Width: 240, Quality: 50, KBps: 85, Secs: 1}, func(b []byte) error {
+		if n++; n%7 != 0 { // every 7th one never arrives
+			vacks <- vack{seq: int(b[4+5]), ms: 5}
+		}
+		return nil
+	})
+	if err != nil || st.Lost == 0 || st.Updates < 10 || time.Since(start) > 3*time.Second {
+		t.Fatalf("stats %+v err %v in %s", st, err, time.Since(start))
 	}
 }

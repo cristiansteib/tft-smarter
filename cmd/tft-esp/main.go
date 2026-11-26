@@ -117,20 +117,22 @@ func main() {
 // boardProto is the version of the board protocol this agent speaks.
 const boardProto = 1
 
-// videoCmd: tft-esp video [--fps N] [--width W] [--q Q] [--secs S] SOURCE (a file, a URL, or "test").
+// videoCmd: tft-esp video [--fps N] [--width W] [--q Q] [--kbps K] [--secs S] SOURCE (a file, a URL, or "test").
 func videoCmd(args []string) {
 	fs := flag.NewFlagSet("video", flag.ExitOnError)
 	o := videoOpts{}
-	fs.IntVar(&o.FPS, "fps", 15, "frames a second to send")
-	fs.IntVar(&o.Width, "width", 480, "frame width: 480 is the screen's, drawn 1:1 (smaller ones are scaled up if the board has the memory)")
-	fs.IntVar(&o.Quality, "q", 12, "JPEG quality: 2 (best, biggest) .. 31 (smallest)")
+	fs.IntVar(&o.FPS, "fps", 30, "frames a second, in real time")
+	fs.IntVar(&o.Width, "width", 240, "picture width, a multiple of 16: up to 240 is drawn doubled (fast), up to 480 as is (sharp)")
+	fs.IntVar(&o.Quality, "q", 50, "JPEG quality: 1 (smallest) .. 100 (best)")
+	fs.IntVar(&o.KBps, "kbps", 85, "what the link carries, KB/s (USB: 85): each frame gets kbps/fps")
 	fs.Float64Var(&o.Secs, "secs", 20, "how much of it to play")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "usage: tft-esp video [flags] FILE | URL | test")
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
-	if fs.NArg() != 1 || o.FPS < 1 || o.FPS > 60 || o.Width < 16 || o.Width > 480 || o.Quality < 2 || o.Quality > 31 {
+	if fs.NArg() != 1 || o.FPS < 1 || o.FPS > 60 || o.Width < 32 || o.Width > 480 || o.Width%16 != 0 ||
+		o.Quality < 1 || o.Quality > 100 || o.KBps < 4 {
 		fs.Usage()
 		os.Exit(2)
 	}
@@ -142,6 +144,8 @@ func videoCmd(args []string) {
 	if err := notify.CallDaemon("tft-esp", espRequest{Request: notify.Request{Cmd: "video"}, Video: &o}, &st, time.Duration(o.Secs*3+60)*time.Second); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%d of %d frames shown in %.1f s: %.1f fps (%d skipped to keep time, %d dropped, %d not drawn), %.1f KB a frame, link %.0f KB/s, a frame arrives in %.0f ms and is drawn in %.0f ms, %.0f ms a frame end to end\n",
-		st.Frames, st.Read, st.Seconds, st.FPS, st.Skipped, st.Dropped, st.Failed, st.KBPerFrame, st.LinkKBps, st.RxMs, st.DecodeMs, st.SendMs)
+	fmt.Printf("%d of %d frames on screen in %.1f s: %.1f fps (%d skipped; packets: %d refused, %d lost, %d not drawn)\n",
+		st.Frames, st.Read, st.Seconds, st.FPS, st.Skipped, st.Refused, st.Lost, st.Failed)
+	fmt.Printf("%d updates of %.0f tiles, %.2f KB each; link %.0f KB/s; an update arrives in %.0f ms, is drawn in %.0f ms, answered after %.0f ms\n",
+		st.Updates, st.Tiles, st.KBPerFrame, st.LinkKBps, st.RxMs, st.DecodeMs, st.SendMs)
 }
