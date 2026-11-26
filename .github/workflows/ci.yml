@@ -25,7 +25,7 @@ jobs:
       - run: go test ./...
       - run: GOOS=darwin GOARCH=arm64 go build ./cmd/tft-notify
 
-  # The firmware still compiles, and fits the Mega's RAM.
+  # The firmware still compiles for both boards, and fits the Mega's RAM.
   firmware:
     runs-on: ubuntu-latest
     steps:
@@ -38,6 +38,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio-${{ hashFiles('platformio.ini') }}
+          key: pio-${{ hashFiles('firmware/*/platformio.ini') }}
       - run: pip install platformio
-      - run: pio run
+      - run: pio run -d firmware/mega
+      - run: pio run -d firmware/esp32

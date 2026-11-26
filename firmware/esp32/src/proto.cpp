@@ -1,0 +1,182 @@
+// The protocol (PROTOCOL.md): JSON lines from the PC, read into the model.
+#include "proto.h"
+#include "gfx.h"
+#include "link.h"
+#include "model.h"
+#include <ArduinoJson.h>
+
+Model *modelPtr;
+SemaphoreHandle_t modelLock;
+volatile bool shotWanted;
+char gotoWanted[65];
+
+uint16_t parse565(const char *hex, uint16_t fallback) {
+  if (!hex || hex[0] != '#' || strlen(hex) != 7) return fallback;
+  uint32_t v = strtoul(hex + 1, nullptr, 16);
+  return ((v >> 19) & 0x1F) << 11 | ((v >> 10) & 0x3F) << 5 | ((v >> 3) & 0x1F);
+}
+
+static void copyStr(char *dst, size_t n, JsonVariantConst v) { strlcpy(dst, v.is<const char *>() ? v.as<const char *>() : "", n); }
+static void readPair(Pair &p, JsonArrayConst a) { copyStr(p.k, sizeof p.k, a[0]); copyStr(p.v, sizeof p.v, a[1]); }
+
+static void readNote(Note &n, JsonObjectConst o, uint32_t now) {
+  memset(&n, 0, sizeof n);
+  copyStr(n.id, sizeof n.id, o["id"]); copyStr(n.lvl, sizeof n.lvl, o["lvl"]);
+  copyStr(n.title, sizeof n.title, o["title"]); copyStr(n.body, sizeof n.body, o["body"]);
+  copyStr(n.src, sizeof n.src, o["src"]); copyStr(n.act, sizeof n.act, o["act"]); copyStr(n.icon, sizeof n.icon, o["icon"]);
+  n.prog = o["prog"].is<int>() ? constrain(o["prog"].as<int>(), 0, 100) : -1;
+  for (JsonArrayConst f : o["fields"].as<JsonArrayConst>()) {
+    if (n.nfields >= MAX_FIELDS) break;
+    readPair(n.fields[n.nfields++], f);
+  }
+  n.color = parse565(o["color"] | "", 0x4D5F);
+  for (float v : o["chart"].as<JsonArrayConst>()) { if (n.nchart < MAX_CHART) n.chart[n.nchart++] = v; }
+  for (JsonVariantConst b : o["btn"].as<JsonArrayConst>()) { if (n.nbtn < MAX_BTN) copyStr(n.btn[n.nbtn++], sizeof n.btn[0], b); }
+  n.ttl = o["ttl"] | 0;
+  n.at = now;   // the time left counts from when it arrived
+}
+
+static void readPage(Page &p, JsonObjectConst o) {
+  memset(&p, 0, sizeof p);
+  copyStr(p.id, sizeof p.id, o["id"]); copyStr(p.title, sizeof p.title, o["title"]); copyStr(p.icon, sizeof p.icon, o["icon"]);
+  p.color = parse565(o["color"] | "", 0x4D5F);
+  p.show = o["show"] | 0;
+  for (JsonObjectConst w : o["w"].as<JsonArrayConst>()) {
+    if (p.nw >= MAX_WIDGETS) break;
+    Widget &x = p.w[p.nw++];
+    copyStr(x.type, sizeof x.type, w["type"]); copyStr(x.label, sizeof x.label, w["label"]);
+    copyStr(x.unit, sizeof x.unit, w["unit"]); copyStr(x.text, sizeof x.text, w["text"]);
+    x.hasValue = w["value"].is<float>(); x.value = w["value"] | 0.0f; x.max = w["max"] | 100.0f;
+    if (x.max <= 0) x.max = 100;
+    x.hasColor = w["color"].is<const char *>(); x.color = parse565(w["color"] | "", p.color);
+    for (float v : w["values"].as<JsonArrayConst>()) { if (x.nvalues < MAX_CHART) x.values[x.nvalues++] = v; }
+    for (JsonArrayConst r : w["rows"].as<JsonArrayConst>()) {
+      if (x.nrows >= MAX_ROWS) break;
+      readPair(x.rows[x.nrows++], r);
+    }
+  }
+}
+
+static void readNamed(Named *dst, uint8_t &n, JsonArrayConst a, uint8_t most = MAX_TOP) {
+  n = 0;
+  for (JsonArrayConst e : a) {
+    if (n >= most) break;
+    copyStr(dst[n].name, sizeof dst[0].name, e[0]); dst[n].v = e[1] | 0.0f; n++;
+  }
+}
+
+static void readMetrics(JsonDocument &doc, uint32_t now) {
+  Metrics &m = model.m;
+  m.cpu = doc["cpu"] | 0.0f; m.ram = doc["ram"] | 0.0f;
+  m.ncores = 0;
+  for (int v : doc["cores"].as<JsonArrayConst>()) { if (m.ncores < MAX_CORES) m.cores[m.ncores++] = constrain(v, 0, 100); }
+  m.swap = doc["swap"] | 0; m.ct = doc["ct"] | 0; m.gpu = doc["gpu"] | 0; m.gt = doc["gt"] | 0; m.vram = doc["vram"] | 0;
+  m.gw = doc["gw"] | 0; m.gl = doc["gl"] | 0; m.dn = doc["dn"] | 0; m.up = doc["up"] | 0;
+  for (int i = 0; i < 3; i++) m.load[i] = doc["load"][i] | 0.0f;
+  copyStr(m.time, sizeof m.time, doc["time"]); m.upt = doc["upt"] | 0; m.at = now;
+  model.hasM = true;
+  uint16_t i = (model.hHead + model.hLen) % HIST;     // history ring
+  if (model.hLen == HIST) model.hHead = (model.hHead + 1) % HIST; else model.hLen++;
+  model.hCpu[i] = (uint8_t)constrain(m.cpu + 0.5f, 0, 100); model.hGpu[i] = m.gpu;
+  model.hDn[i] = m.dn; model.hUp[i] = m.up; model.hAt[i] = now;
+}
+
+static void readSlow(JsonDocument &doc) {
+  Slow &s = model.s;
+  JsonVariantConst dk = doc["docker"], cl = doc["claude"];
+  s.docker = dk.is<JsonObjectConst>();
+  s.dUp = dk["up"] | 0; s.dTotal = dk["total"] | 0; s.dBad = dk["bad"] | 0;
+  s.claude = cl.is<JsonObjectConst>();
+  s.ctx = cl["ctx"] | -1; s.s5h = cl["s5h"] | -1; s.wk = cl["wk"] | -1;
+  s.reset = cl["reset"] | -1; s.busy = (cl["busy"] | 0) != 0;
+  readNamed(s.top, s.ntop, doc["top"]); readNamed(s.mem, s.nmem, doc["mem"]); readNamed(s.disks, s.ndisks, doc["disks"]);
+  readNamed(s.dTop, s.ndTop, dk["top"].as<JsonArrayConst>(), 8);
+  s.ndBad = 0;
+  for (JsonVariantConst e : dk["badList"].as<JsonArrayConst>()) { if (s.ndBad < 5) copyStr(s.dBadList[s.ndBad++], sizeof s.dBadList[0], e); }
+  copyStr(s.date, sizeof s.date, doc["date"]);
+  s.nzones = 0;
+  for (JsonObjectConst e : doc["zones"].as<JsonArrayConst>()) {
+    if (s.nzones >= 4) break;
+    copyStr(s.zones[s.nzones].city, sizeof s.zones[0].city, e["city"]); copyStr(s.zones[s.nzones].cc, sizeof s.zones[0].cc, e["cc"]);
+    s.zones[s.nzones].off = e["off"] | 0;
+    s.nzones++;
+  }
+  s.nagents = 0;
+  for (JsonObjectConst e : doc["agents"].as<JsonArrayConst>()) {
+    if (s.nagents >= 8) break;
+    copyStr(s.agents[s.nagents].id, sizeof s.agents[0].id, e["id"]); copyStr(s.agents[s.nagents].name, sizeof s.agents[0].name, e["n"]);
+    s.agents[s.nagents].busy = e["b"] | false;
+    s.nagents++;
+  }
+  s.lat = doc["lat"] | -1;
+  model.hasS = true;
+}
+
+// Parsing allocates from a fixed arena instead of the heap: ten lines a second of malloc and free left the heap in
+// pieces too small for WiFi's buffers (a TCP client then stalled). Each line starts the arena again; a line that does
+// not fit is dropped like a malformed one.
+class Arena : public ArduinoJson::Allocator {
+  static constexpr size_t SIZE = 16 * 1024;
+  uint8_t mem[SIZE] __attribute__((aligned(8)));
+  size_t used = 0, last = 0;   // last: where the newest block starts, so it can grow in place
+ public:
+  void reset() { used = last = 0; }
+  void *allocate(size_t n) override {
+    n = (n + 7) & ~size_t(7);
+    if (used + n + 8 > SIZE) return nullptr;
+    *(size_t *)(mem + used) = n;                 // the block's size, for reallocate
+    last = used;
+    used += n + 8;
+    return mem + last + 8;
+  }
+  void deallocate(void *) override {}            // freed all at once, by reset
+  void *reallocate(void *p, size_t n) override {
+    if (!p) return allocate(n);
+    uint8_t *b = (uint8_t *)p - 8;
+    size_t old = *(size_t *)b;
+    if (b == mem + last) {                       // the newest block: grow or shrink it where it is
+      size_t m = (n + 7) & ~size_t(7);
+      if (last + m + 8 > SIZE) return nullptr;
+      *(size_t *)b = m;
+      used = last + m + 8;
+      return p;
+    }
+    void *q = allocate(n);
+    if (q) memcpy(q, p, min(old, n));
+    return q;
+  }
+};
+static Arena arena;
+static JsonDocument doc(&arena);   // only ever used on this core
+
+void handleLine(const char *line, size_t len) {
+  if (len == 0 || line[0] != '{') return;
+  doc.clear();
+  arena.reset();
+  if (deserializeJson(doc, line, len)) return;
+  const char *t = doc["t"] | "";
+  uint32_t now = millis();
+  xSemaphoreTake(modelLock, portMAX_DELAY);
+  model.linkAt = now;
+  if (!strcmp(t, "m")) readMetrics(doc, now);
+  else if (!strcmp(t, "s")) readSlow(doc);
+  else if (!strcmp(t, "n")) {
+    model.nnotes = 0;
+    for (JsonObjectConst o : doc["list"].as<JsonArrayConst>()) { if (model.nnotes < MAX_NOTES) readNote(model.notes[model.nnotes++], o, now); }
+    model.notesGen++;
+  } else if (!strcmp(t, "p")) {
+    model.npages = 0;
+    for (JsonObjectConst o : doc["list"].as<JsonArrayConst>()) { if (model.npages < MAX_PAGES) readPage(model.pages[model.npages++], o); }
+    model.pagesGen++;
+  } else if (!strcmp(t, "hi")) {
+    copyStr(model.host, sizeof model.host, doc["host"]);
+  } else if (!strcmp(t, "shot")) {
+    shotWanted = true;
+  } else if (!strcmp(t, "go")) {
+    copyStr(gotoWanted, sizeof gotoWanted, doc["to"]);
+  } else if (!strcmp(t, "cfg")) {
+    if (doc["bright"].is<int>()) { gfxSetBright(doc["bright"].as<int>()); linkSaveBright(); }
+  }
+  xSemaphoreGive(modelLock);
+  if (!strcmp(t, "hi") || !strcmp(t, "m")) pcAt = now;
+}

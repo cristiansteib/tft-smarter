@@ -1,0 +1,95 @@
+// What the PC told us (PROTOCOL.md), as the screens read it. The link task on core 0 writes it, the renderer on
+// core 1 takes a copy under the lock once per frame: the screens never see half an update.
+#pragma once
+#include <Arduino.h>
+
+#define MAX_CORES 32
+#define MAX_NOTES 5
+#define MAX_FIELDS 6
+#define MAX_BTN 3
+#define MAX_CHART 48
+#define MAX_PAGES 4   // each is ~5 KB of heap, which WiFi needs too
+#define MAX_WIDGETS 8
+#define MAX_ROWS 6
+#define MAX_TOP 10
+#define HIST 600   // 60 s of metrics at 10 per second, for the charts
+
+struct Metrics {
+  float cpu, ram;
+  uint8_t cores[MAX_CORES], ncores;
+  uint8_t swap, ct, gpu, gt, vram;
+  uint16_t gw, gl;
+  uint32_t dn, up;        // bit/s
+  float load[3];
+  char time[9];           // HH:MM:SS
+  uint32_t upt;
+  uint32_t at;            // millis() when it arrived
+};
+
+struct Named { char name[16]; float v; };
+
+struct Slow {
+  bool docker, claude;
+  uint8_t dUp, dTotal, dBad;
+  Named dTop[8]; uint8_t ndTop;        // the biggest containers, MB
+  char dBadList[5][24]; uint8_t ndBad;  // the unhealthy ones
+  char date[24];                        // "Thu 26 Nov 2026"
+  struct { char id[10], name[20]; bool busy; } agents[8]; uint8_t nagents;   // live Claude Code sessions
+  struct { char city[20], cc[3]; int32_t off; } zones[4]; uint8_t nzones;   // the Clock's world page (off: s ahead of local)
+  int8_t ctx, s5h, wk; int16_t reset; bool busy;
+  Named top[MAX_TOP]; uint8_t ntop;
+  Named mem[MAX_TOP]; uint8_t nmem;
+  Named disks[MAX_TOP]; uint8_t ndisks;
+  int16_t lat;
+};
+
+struct Pair { char k[20], v[32]; };
+
+#define ID_LEN 65   // notice and page ids: up to 64 characters (the PC's limit), and the terminator
+
+struct Note {
+  char id[ID_LEN], lvl[8], title[96], body[360], src[24], act[96], icon[12];
+  int8_t prog;                       // -1 = no progress bar
+  Pair fields[MAX_FIELDS]; uint8_t nfields;
+  uint16_t color;
+  float chart[MAX_CHART]; uint8_t nchart;
+  char btn[MAX_BTN][16]; uint8_t nbtn;
+  uint16_t ttl;                      // seconds left when it arrived (0 = stays)
+  uint32_t at;                       // millis() when it arrived
+};
+
+struct Widget {
+  char type[6], label[24], unit[8], text[96];
+  bool hasValue; float value, max;
+  uint16_t color; bool hasColor;
+  float values[MAX_CHART]; uint8_t nvalues;
+  Pair rows[MAX_ROWS]; uint8_t nrows;
+};
+
+struct Page {
+  char id[ID_LEN], title[40], icon[12];
+  uint16_t color;
+  Widget w[MAX_WIDGETS]; uint8_t nw;
+  uint16_t show;
+};
+
+struct Model {
+  Metrics m; bool hasM;
+  Slow s; bool hasS;
+  Note notes[MAX_NOTES]; uint8_t nnotes; uint32_t notesGen;
+  Page pages[MAX_PAGES]; uint8_t npages; uint32_t pagesGen;
+  // the history behind the charts, filled as metrics arrive
+  uint8_t hCpu[HIST], hGpu[HIST]; uint32_t hDn[HIST], hUp[HIST]; uint32_t hAt[HIST];
+  uint16_t hHead, hLen;
+  char host[24];
+  uint32_t linkAt;   // last line from the PC (millis)
+};
+
+// The model lives on the heap (static RAM is tight), allocated by linkStart() in setup(): not during static
+// initialisation, where taking 55 KB before FreeRTOS has created its tasks leaves it no room to start them.
+extern Model *modelPtr;
+#define model (*modelPtr)
+extern SemaphoreHandle_t modelLock;
+
+// colours arrive as "#RRGGBB"
+uint16_t parse565(const char *hex, uint16_t fallback);

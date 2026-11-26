@@ -1,0 +1,116 @@
+# ESP32 screen
+
+The 3.5" ILI9486 shield on an ESP32 (tested on the AZ-Delivery ESP32 DevKitC, 38 pins, WROOM-32), with its own
+firmware and its own PC daemon, `tft-esp`. The Mega keeps `firmware/mega` and `tft-monitor`; the two run side by side.
+
+- **Firmware** (`src/`): draws everything on the board at up to 60 frames a second from data the PC sends as JSON lines
+  ([PROTOCOL.md](PROTOCOL.md)). Core 1 only draws; core 0 runs WiFi, the TCP server, USB and the parsing.
+- **Daemon** (`cmd/tft-esp`): reads the PC's metrics (`internal/sysstat`, shared with tft-monitor) ten times a second
+  and serves the same control socket contract as tft-monitor, so `tft-notify` reaches both screens.
+
+## Screens
+
+Swipe left / right between them, tap the house in the top bar to come back to the Overview, and tap a card to open
+the screen with more about it (CPU gauge → cores, RAM → memory, GPU → GPU, traffic → network, load → disks,
+Docker → Docker, Claude → Claude, a process list → processes...). Screens taller than the display scroll up / down.
+
+- **Overview**: CPU, RAM and GPU rings with temperature rings, the network chart, load / Docker / Claude.
+- **CPU cores**: a bar per core and the busiest processes. **Processes**: the ten busiest by CPU and by memory.
+- **Memory**, **GPU** (load, VRAM, power, heat, last minute), **Network** (rates, traffic, ping), **Disks** (every
+  filesystem, load averages, uptime), **Docker** (running, unhealthy by name, the biggest containers).
+- **Claude**: context, 5-hour and weekly usage in Claude's colours (the rings sweep in), when the window resets, and a
+  stage: Claude's starburst, turning while anything works, and a little Claude for every Claude Code session running
+  on the PC, each in its own colour, bobbing and typing while busy, dozing when idle, with its project's name.
+- **Clock**: three pages, swipe up / down: digital (seconds round a ring), analog (sweeping hands), and world time:
+  this machine's zone and Argentina's by default, each with its flag (`tft-esp -zones local,America/Argentina/Buenos_Aires`,
+  up to four).
+- **Settings**: brightness, back to the Overview when idle, cycling the screens when idle, how long the charts span
+  (30 s / 60 s), the frame counter, touch calibration, and what the board knows about itself. Kept on the board.
+- Any **pages** pushed with `tft-notify page`.
+
+Notices slide in over any screen: an icon (some animated), the body, a progress bar, a sparkline, fields and up to
+three buttons. Tap a button to answer (`tft-notify --wait` prints the label), tap the card to dismiss it, swipe it to
+see the next one, hold it to dismiss them all. Hold the top bar to calibrate the touch panel; tap its right side for
+the frame counter.
+
+## Run it
+
+```sh
+pio run -t upload                 # flash over USB (from this folder; stop tft-esp first if it uses USB)
+tft-esp                           # finds the board over WiFi (tft-esp.local), else on USB
+tft-esp -port tcp://192.168.0.40  # or name it: an address, or /dev/ttyUSB0
+tft-esp install                   # as a systemd user service, like tft-monitor
+tft-esp status                    # link, firmware, frame rate, free memory
+tft-esp screen gpu                # show a screen: home cores processes memory gpu network disks docker claude
+                                  # clock settings, or a page id; clock/2 = the Clock's world page
+tft-esp bright 40                 # 10..100 %, kept on the board (-bright N sets it at every connection)
+tft-esp shot shot.png             # a pixel-exact screenshot, over USB or WiFi
+```
+
+`tft-notify` works as before and reaches every running screen; `TFT_DAEMON=tft-esp tft-notify ...` targets one.
+ESP32 extras: `-i ICON`, `--chart 1,2,3`, `-B Label` (buttons), and pages:
+
+```sh
+tft-notify -l action -i rocket -B Deploy -B Cancel --wait "Deploy api to prod?"     # prints Deploy or Cancel
+tft-notify -l info -i spinner --id build -p 63 --chart 41,44,52,61,66 "Running tests"
+tft-notify page ci --title "CI" --gauge "Coverage=81.5 %" --big "Deploys=14" --bar "Queue=12/50" \
+  --spark "Build s=52,48,61,47,41" --kv branch=main --show                         # tall pages scroll (swipe up)
+```
+
+## WiFi
+
+The ESP32 only does 2.4 GHz. Networks come from `src/wifi_secrets.h` (not in git; copy `wifi_secrets.example.h`), or
+are set at run time over USB, which wins and is kept in flash: send `WIFI ssid|password` to the serial port
+(`pio device monitor`). `WIFI?` says what it is doing, `WIFI scan` lists what it can hear, `WIFI-` forgets the saved
+one. The board shows its address on the waiting screen, and answers to `tft-esp.local` (mDNS).
+
+Signal matters. Below about -80 dBm (`tft-esp status` shows the board's `rssi`) packets get lost, the board's network
+stack keeps what arrives out of order in memory, and a connection can stall; tft-esp then reconnects by itself (the
+board drops the stale one), and with `-port auto` it falls back to USB when the board is not reachable. Over WiFi
+tft-esp sends four lines a second instead of ten for the same reason; the board glides between them. A board closer to
+the router, or on USB, is smoother.
+
+The TCP port (7777) has no authentication: anyone on the network can send it notices. Use it on a network you trust.
+
+## Speed
+
+The bus is LovyanGFX's I2S + DMA driver at 20 MHz: 57 full-screen fills a second, against 16 with plain GPIO writes.
+On top of that the renderer only repaints what changed, in 240x64 tiles pushed by DMA while the next is drawn:
+
+- Gauges repaint only the arc between the old and the new head, and their numbers when the digits change. Ring
+  pixels come from a 72x72 octant table (angle and distance), since the FPU has no divide, square root or atan2.
+- Charts: the PC sends rates measured over the last second (like `rate(x[1s])`), and each column of a chart is the
+  average of the second that ends at its own time, so the line is smooth and moves one pixel at a time with the clock,
+  keeping its shape as it scrolls. The scale grows at once and shrinks only after the peak has been well below it for
+  5 s.
+- Measured on the Overview with everything moving: about 40 frames a second, 50 loop passes. `tft-esp status`
+  shows `fps`, `busy` (% of the time painting) and `worst` (slowest frame, ms).
+
+The shield's backlight is wired to power, so brightness scales the colours (about 0.5 ms per tile when below 100 %).
+
+## Wiring
+
+The shield has no ESP32 header, so each shield pin goes to a GPIO with a jumper wire.
+
+| Shield pin | Signal | ESP32 GPIO | Silkscreen |
+| --- | --- | --- | --- |
+| D8 | LCD_D0 (touch XP) | 16 | G16 |
+| D9 | LCD_D1 (touch YM) | 17 | G17 |
+| D2 | LCD_D2 | 18 | G18 |
+| D3 | LCD_D3 | 19 | G19 |
+| D4 | LCD_D4 | 21 | G21 |
+| D5 | LCD_D5 | 22 | G22 |
+| D6 | LCD_D6 | 23 | G23 |
+| D7 | LCD_D7 | 25 | G25 |
+| A0 | RD | 27 | G27 |
+| A1 | WR | 4 | G4 |
+| A2 | RS (touch XM) | 33 | G33 |
+| A3 | CS (touch YP) | 32 | G32 |
+| A4 | RST | 13 | G13 |
+| 5V | 5V | VIN | U5 |
+| 3V3 | 3V3 | 3V3 | 3V3 |
+| GND | GND | GND | GND |
+
+The pins stay clear of the flash pins (6-11), the boot-strapping pins (0, 2, 12, 15) and the USB serial (1, 3). The
+touch panel shares RS and CS with the display and needs analog reads on them, so they sit on ADC1 (32, 33), which
+keeps working with WiFi on. To move a signal, change the `PIN_*` defines in `src/hw.h`.

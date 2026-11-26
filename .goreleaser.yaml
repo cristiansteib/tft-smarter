@@ -31,11 +31,22 @@ builds:
     ldflags:
       - -s -w -X github.com/cristiansteib/tft-smarter/internal/version.Version={{.Version}}
 
+  # The ESP32's daemon: Linux only, like tft-monitor (the same collectors).
+  - id: tft-esp
+    main: ./cmd/tft-esp
+    binary: tft-esp
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/cristiansteib/tft-smarter/internal/version.Version={{.Version}}
+
 # Raw binaries named <program>_<os>_<arch> (no version): `self-update` and mise download exactly these names; do
 # not change them.
 archives:
   - id: raw
-    ids: [tft-notify, tft-monitor]
+    ids: [tft-notify, tft-monitor, tft-esp]
     formats: [binary]
     name_template: "{{ .Binary }}_{{ .Os }}_{{ .Arch }}"
 

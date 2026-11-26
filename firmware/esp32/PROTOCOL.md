@@ -1,0 +1,52 @@
+# tft-esp ⇄ ESP32 protocol
+
+One JSON object per line (`\n`), UTF-8, in both directions. The same stream runs over USB serial (115200 baud)
+and over TCP port 7777 (WiFi). Every object has a type in `t`; unknown types and unknown keys are ignored, so either
+side can add things without breaking the other. Lines longer than 4 KB are dropped.
+
+The board draws everything itself, and the PC only sends data. Screens, swipes and animations are local to the
+board, so they run at the display's frame rate whatever the link does.
+
+## PC → board
+
+| `t` | When | Content |
+| --- | --- | --- |
+| `hi` | once per connection | `agent`, `ver`, `host` |
+| `m` | 10 per second | live metrics, see below |
+| `s` | every 2 s | slower data: docker, claude, top processes, disks, latency |
+| `n` | when the notices change | `list`: the active notices, most urgent first (at most 5) |
+| `p` | when the pages change | `list`: the custom pages pushed with `tft-notify page` |
+| `go` | `tft-esp screen` | `to`: a screen name or page id, optionally `/N` pages down |
+| `cfg` | on connect (`-bright`), `tft-esp bright` | `bright`: 10..100 % |
+| `shot` | `tft-esp shot` | none: the board answers with its screen |
+
+`m`: `cpu` % · `cores` [% per core] · `ram` % · `swap` % · `ct` CPU °C · `gpu` % · `gt` GPU °C · `vram` % ·
+`gw` / `gl` GPU watts / limit · `dn` / `up` bit/s · `load` [1, 5, 15 min] · `time` "HH:MM:SS" · `upt` uptime s.
+
+`m`'s `dn` / `up` are rates over the last second (a sliding window), not since the previous line.
+
+`s`: `docker` {`up`, `total`, `bad`, `top` [[container, MB]], `badList` [names]} · `claude` {`ctx`, `s5h`, `wk` %,
+`reset` min, `busy`} · `top` [[name, % of one core]] · `mem` [[name, MB]] (ten each) · `disks` [[name, %]] ·
+`lat` ms (-1 = failed) · `date` "Thu 26 Nov 2026" · `agents` [{`id`, `n` project, `b` busy}] (live Claude Code
+sessions) · `zones` [{`city`, `cc` country code, `off` seconds ahead of local time}].
+
+A notice: `id` · `lvl` (info, success, warn, error, action) · `title` · `body` · `src` · `act` · `prog` 0..100 ·
+`fields` [[label, value]] · `color` "#RRGGBB" · `icon` · `chart` [numbers] · `btn` [labels] · `ttl` s (0 = stays) · `age` s.
+
+A page: `id` · `title` · `icon` · `color` · `w` [widgets]. A widget is
+`{"type": "gauge" | "bar" | "big" | "text" | "kv" | "spark", "label", "value", "max", "unit", "text", "color", "values", "rows"}`.
+
+## Board → PC
+
+| `t` | When | Content |
+| --- | --- | --- |
+| `hi` | on connect and every 5 s | `proto` (1), `fw`, `board` ("esp32"), `w`, `h`, `fps`, `heap`, `rssi` |
+| `btn` | a notice button is tapped | `id`, `b` (the button label) |
+| `dis` | a notice is dismissed on the screen | `id`, or `all`: true |
+| `shot` | asked for a screenshot | `x`, `y`, `w`, `h` and `d`: runs of (count, colour hi, colour lo), base64; then `end`: true |
+
+## USB only: plain-text commands
+
+`WIFI ssid|password` saves a network and joins it, `WIFI-` forgets it, `WIFI?` reports the state, `WIFI scan`
+lists the networks it can hear, and `BRIGHT 10..100` sets the brightness. They are not
+accepted over the network: changing them needs physical access to the board.

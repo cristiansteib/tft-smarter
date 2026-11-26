@@ -1,0 +1,241 @@
+package main
+
+import (
+	"encoding/json"
+	"math"
+	"strconv"
+	"time"
+	"unicode/utf8"
+
+	"github.com/cristiansteib/tft-smarter/internal/notify"
+)
+
+// The objects sent to the board, one per line (firmware/esp32/PROTOCOL.md). Keys are short: the board parses every
+// line, ten times a second.
+
+// f1 is a number sent with one decimal: enough for the screen, and it keeps the lines short.
+type f1 float64
+
+func (f f1) MarshalJSON() ([]byte, error) {
+	v := float64(f)
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		v = 0
+	}
+	return strconv.AppendFloat(nil, math.Round(v*10)/10, 'f', -1, 64), nil
+}
+
+type metricsMsg struct {
+	T     string `json:"t"` // "m"
+	CPU   f1     `json:"cpu"`
+	Cores []int  `json:"cores"`
+	RAM   f1     `json:"ram"`
+	Swap  int    `json:"swap"`
+	CT    int    `json:"ct"`
+	GPU   int    `json:"gpu"`
+	GT    int    `json:"gt"`
+	VRAM  int    `json:"vram"`
+	GW    int    `json:"gw"`
+	GL    int    `json:"gl"`
+	Dn    int64  `json:"dn"` // bit/s
+	Up    int64  `json:"up"`
+	Load  [3]f1  `json:"load"`
+	Time  string `json:"time"`
+	Upt   uint64 `json:"upt"`
+}
+
+type dockerMsg struct {
+	Up      int      `json:"up"`
+	Total   int      `json:"total"`
+	Bad     int      `json:"bad"`
+	Top     [][2]any `json:"top"`     // [container, MB], the biggest first
+	BadList []string `json:"badList"` // the unhealthy / restarting / exited ones
+}
+
+type claudeMsg struct {
+	Ctx   int `json:"ctx"`
+	S5h   int `json:"s5h"`
+	Wk    int `json:"wk"`
+	Reset int `json:"reset"` // minutes until the 5-hour window resets
+	Busy  int `json:"busy"`
+}
+
+type slowMsg struct {
+	T      string     `json:"t"` // "s"
+	Docker *dockerMsg `json:"docker,omitempty"`
+	Claude *claudeMsg `json:"claude,omitempty"`
+	Top    [][2]any   `json:"top"`   // [name, % of one core]
+	Mem    [][2]any   `json:"mem"`   // [name, MB]
+	Disks  [][2]any   `json:"disks"` // [name, %]
+	Lat    int        `json:"lat"`
+	Date   string     `json:"date"` // "Thu 26 Nov 2026"
+	Agents []agentMsg `json:"agents"`
+	Zones  []zoneMsg  `json:"zones"` // the Clock screen's world page
+}
+
+// agentMsg is one live Claude Code session: the board draws a little Claude for each.
+type agentMsg struct {
+	ID   string `json:"id"` // the start of the session id: what the board picks its colour from
+	Name string `json:"n"`  // the project
+	Busy bool   `json:"b"`
+}
+
+// noteMsg is a notice as the board needs it: the accent resolved, the time left instead of a date.
+type noteMsg struct {
+	ID     string      `json:"id"`
+	Lvl    string      `json:"lvl"`
+	Title  string      `json:"title"`
+	Body   string      `json:"body,omitempty"`
+	Src    string      `json:"src,omitempty"`
+	Act    string      `json:"act,omitempty"`
+	Prog   *int        `json:"prog,omitempty"`
+	Fields [][2]string `json:"fields,omitempty"`
+	Color  string      `json:"color"`
+	Icon   string      `json:"icon,omitempty"`
+	Chart  []f1        `json:"chart,omitempty"`
+	Btn    []string    `json:"btn,omitempty"`
+	TTL    int         `json:"ttl"` // seconds left; 0 = stays until tapped
+	Age    int         `json:"age"`
+}
+
+type listMsg struct {
+	T    string `json:"t"` // "n" or "p"
+	List any    `json:"list"`
+}
+
+// defaultIcon is the icon a notice gets when the sender did not pick one.
+func defaultIcon(level string) string {
+	switch level {
+	case "success":
+		return "check"
+	case "warn":
+		return "warn"
+	case "error":
+		return "cross"
+	case "action":
+		return "bell"
+	}
+	return "info"
+}
+
+// What the board keeps (firmware/esp32/src/model.h, link.cpp): sending more only makes the lines longer, and a line
+// over boardLineMax is dropped whole.
+const (
+	boardLineMax  = 4096 // LINE_MAX
+	boardMaxChart = 48   // MAX_CHART: the board keeps this many values
+	boardTitle    = 95   // Note.title, Note.act
+	boardBody     = 359  // Note.body
+	boardText     = 95   // Widget.text
+)
+
+// clip shortens s to at most n bytes, on a character boundary.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// newest keeps the last boardMaxChart values: they are sent oldest first, and the latest matter most.
+func newest(v []float64) []float64 { return v[max(0, len(v)-boardMaxChart):] }
+
+// fitList drops items from the end of a list until its line fits the board's line buffer.
+func fitList[T any](t string, list []T) listMsg {
+	for len(list) > 0 && len(line(listMsg{t, list})) > boardLineMax {
+		list = list[:len(list)-1]
+	}
+	return listMsg{t, list}
+}
+
+func toNote(n notify.Notice, now time.Time) noteMsg {
+	m := noteMsg{ID: n.ID, Lvl: n.Level, Title: clip(n.Title, boardTitle), Body: clip(n.Body, boardBody), Src: n.Source,
+		Act: clip(n.Action, boardTitle), Prog: n.Progress,
+		Color: n.Accent(), Icon: n.Icon, Btn: n.Buttons, Age: int(now.Sub(n.Created).Seconds())}
+	if m.Icon == "" {
+		m.Icon = defaultIcon(n.Level)
+	}
+	for _, f := range n.Fields {
+		m.Fields = append(m.Fields, [2]string{f.Label, f.Value})
+	}
+	for _, v := range newest(n.Chart) {
+		m.Chart = append(m.Chart, f1(v))
+	}
+	if n.Expires != nil {
+		m.TTL = max(1, int(math.Ceil(n.Expires.Sub(now).Seconds())))
+	}
+	return m
+}
+
+// widgetMsg is a page widget with its rows as pairs, like a notice's fields.
+type widgetMsg struct {
+	Type   string      `json:"type"`
+	Label  string      `json:"label,omitempty"`
+	Value  *f1         `json:"value,omitempty"`
+	Max    f1          `json:"max,omitempty"`
+	Unit   string      `json:"unit,omitempty"`
+	Text   string      `json:"text,omitempty"`
+	Color  string      `json:"color,omitempty"`
+	Values []f1        `json:"values,omitempty"`
+	Rows   [][2]string `json:"rows,omitempty"`
+}
+
+type pageMsg struct {
+	ID    string      `json:"id"`
+	Title string      `json:"title"`
+	Icon  string      `json:"icon,omitempty"`
+	Color string      `json:"color"`
+	W     []widgetMsg `json:"w"`
+	Show  int         `json:"show,omitempty"` // bumps when the sender asks to bring the page on screen
+}
+
+func toPage(p storedPage) pageMsg {
+	m := pageMsg{ID: p.ID, Title: p.Title, Icon: p.Icon, Color: p.Color, Show: p.show}
+	if m.Color == "" {
+		m.Color = notify.Levels[0].Color
+	}
+	for _, w := range p.Widgets {
+		x := widgetMsg{Type: w.Type, Label: w.Label, Max: f1(w.Max), Unit: w.Unit, Text: clip(w.Text, boardText), Color: w.Color}
+		if w.Value != nil {
+			v := f1(*w.Value)
+			x.Value = &v
+		}
+		for _, v := range newest(w.Values) {
+			x.Values = append(x.Values, f1(v))
+		}
+		for _, r := range w.Rows {
+			x.Rows = append(x.Rows, [2]string{r.Label, r.Value})
+		}
+		m.W = append(m.W, x)
+	}
+	return m
+}
+
+// boardMsg is anything the board sends.
+type boardMsg struct {
+	T     string `json:"t"`
+	Proto int    `json:"proto"`
+	FW    string `json:"fw"`
+	Board string `json:"board"`
+	FPS   int    `json:"fps"`
+	Loops int    `json:"loops"`
+	Busy  int    `json:"busy"`
+	Worst int    `json:"worst"`
+	Heap  int    `json:"heap"`
+	Block int    `json:"block"` // the largest free block: fragmentation shows here before an allocation fails
+	RSSI  int    `json:"rssi"`
+	Up    int64  `json:"up"` // board uptime, ms: when it goes back, the board restarted and needs everything again
+	ID    string `json:"id"`
+	B     string `json:"b"`
+	All   bool   `json:"all"`
+	// a screenshot line
+	X, Y, W, H int
+	D          string `json:"d"`
+	End        bool   `json:"end"`
+}
+
+func line(v any) []byte {
+	b, _ := json.Marshal(v)
+	return append(b, '\n')
+}

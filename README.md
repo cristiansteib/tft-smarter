@@ -6,7 +6,12 @@ Parametric desktop enclosure: see [enclosure/README.md](enclosure/README.md)
 for the Blender project, printable parts, dimensions, and fit-check procedure.
 Parts and shopping links: [BOM.md](BOM.md).
 
-- `src/main.cpp` – firmware (PlatformIO, MCUFRIEND_kbv, Adafruit TouchScreen): gauges, load scope, full-screen pages, touch gestures, and a split edge bar for Claude Code weekly (W) and 5-hour session (S) usage. Text is composed with its background in one pass (no blank-then-draw flicker) and repainted only where it changed.
+- `firmware/` – the board firmware, PlatformIO, one folder per board. `mega/src/main.cpp` is the Mega's: gauges, load scope, full-screen pages, touch gestures, and a split edge bar for Claude Code weekly (W) and 5-hour session (S) usage. Text is composed with its background in one pass (no blank-then-draw flicker) and repainted only where it changed.
+  - `firmware/mega/` – Arduino Mega 2560 + 3.5" ILI9486 shield (MCUFRIEND_kbv, Adafruit TouchScreen). `pio run -d firmware/mega`.
+  - `firmware/esp32/` – the ESP32 version: its own firmware (animated screens, WiFi or USB) and its own daemon,
+    `cmd/tft-esp`. Screens, wiring, WiFi and speed in [firmware/esp32/README.md](firmware/esp32/README.md).
+- `cmd/tft-esp` – the ESP32's daemon: streams the PC's metrics as JSON lines and serves the same control socket as
+  tft-monitor (plus pages, buttons and screenshots). `internal/sysstat` is the collectors both daemons share.
 - `cmd/tft-monitor` – Go program that runs on the PC and streams stats over USB serial (stats every 0.25 s, Claude/Docker data every ~2 s), lays out the screens and handles touch.
 - `cmd/tft-notify` – CLI to put notices on the screen (for people, scripts and coding agents); `internal/notify` is the message model both share.
 - `desktop-ui` – Tauri + Angular desktop app.
@@ -104,7 +109,7 @@ Updates work the way they do in multiversectl:
 
 Three parts have to match: the firmware, `tft-monitor` and its clients (`tft-notify`, the desktop app). Their contract is in `internal/version`:
 
-- **`Proto`** is the serial protocol. The firmware's `PROTO` (in `src/main.cpp`) has to fall between the monitor's `MinProto` and `Proto`. Bump both when a frame is added or changed.
+- **`Proto`** is the serial protocol. The firmware's `PROTO` (in `firmware/mega/src/main.cpp`) has to fall between the monitor's `MinProto` and `Proto`. Bump both when a frame is added or changed.
 - **`API`** is the control socket.
 
 ```

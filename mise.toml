@@ -11,7 +11,7 @@ run = "go build -ldflags='-s -w' -o bin/tft-monitor ./cmd/tft-monitor"
 
 [tasks.test]
 description = "Go tests and the firmware build"
-run = ["go vet ./...", "go test ./...", "pio run"]
+run = ["go vet ./...", "go test ./...", "pio run -d firmware/mega", "pio run -d firmware/esp32"]
 
 [tasks.notify-install]
 description = "Build tft-notify from source into ~/.local/bin (releases come from mise: see README) and install its skill"
@@ -24,7 +24,16 @@ run = "bin/tft-monitor -port $TFT_PORT"
 
 [tasks.flash]
 description = "Build the firmware and flash it (through the running tft-monitor, which owns the port)"
-run = ["pio run", "go run ./cmd/tft-monitor flash -port $TFT_PORT -hex .pio/build/megaatmega2560/firmware.hex"]
+run = ["pio run -d firmware/mega", "go run ./cmd/tft-monitor flash -port $TFT_PORT -hex firmware/mega/.pio/build/megaatmega2560/firmware.hex"]
+
+[tasks.esp32-flash]
+description = "Build the ESP32 firmware and flash it over USB (stop tft-esp first if it uses the USB port)"
+dir = "firmware/esp32"
+run = "pio run -t upload --upload-port ${ESP32_PORT:-/dev/ttyUSB0}"
+
+[tasks.esp]
+description = "Run the ESP32's daemon from source (finds the board over WiFi, else on USB)"
+run = "go run ./cmd/tft-esp -port ${ESP32_PORT:-auto}"
 
 [tasks.ui]
 description = "Desktop app in dev mode (Tauri + Angular)"

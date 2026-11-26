@@ -45,7 +45,7 @@ var WidgetTypes = []string{"gauge", "bar", "big", "text", "kv", "spark"}
 // Limits of a page.
 const (
 	MaxWidgets = 8
-	MaxPages   = 6
+	MaxPages   = 4
 )
 
 // Normalize validates a page and fills defaults.

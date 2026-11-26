@@ -19,3 +19,7 @@ build/
 dist/
 /tft-monitor
 /tft-notify
+/tft-esp
+
+# WiFi credentials for the ESP32 build
+firmware/esp32/src/wifi_secrets.h

@@ -1,0 +1,246 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cristiansteib/tft-smarter/internal/notify"
+	"github.com/cristiansteib/tft-smarter/internal/sysstat"
+)
+
+func TestTarget(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                      "auto ",
+		"auto":                  "auto ",
+		"tcp://192.168.0.40":    "tcp 192.168.0.40:7777",
+		"tcp://tft-esp.local:9": "tcp tft-esp.local:9",
+		"192.168.0.40:7777":     "tcp 192.168.0.40:7777",
+		"192.168.0.40":          "tcp 192.168.0.40:7777",
+		"/dev/ttyUSB0":          "serial /dev/ttyUSB0",
+	} {
+		k, a := target(in)
+		if got := k + " " + a; got != want {
+			t.Errorf("target(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMDNSPackets(t *testing.T) {
+	q := mdnsQuery("tft-esp.local")
+	if !strings.Contains(string(q), "\x07tft-esp\x05local\x00") || q[len(q)-2]&0x80 == 0 {
+		t.Fatalf("query: % x", q)
+	}
+	// an answer: the question echoed, then an A record whose name points back at it (compression)
+	ans := append([]byte{0, 0, 0x84, 0, 0, 1, 0, 1, 0, 0, 0, 0}, q[12:]...)
+	ans = append(ans, 0xC0, 12, 0, 1, 0x80, 1, 0, 0, 0, 120, 0, 4, 192, 168, 0, 40)
+	ip, err := mdnsAnswer(ans)
+	if err != nil || ip.String() != "192.168.0.40" {
+		t.Fatalf("answer: %v %v", ip, err)
+	}
+	if _, err := mdnsAnswer(ans[:20]); err == nil {
+		t.Fatal("a cut packet must fail")
+	}
+}
+
+func TestPagesStore(t *testing.T) {
+	s, now := newPageStore(), time.Now()
+	v := 3.0
+	if _, err := s.put(notify.Page{ID: "x"}, now); err == nil {
+		t.Fatal("a page without widgets must fail")
+	}
+	s.put(notify.Page{ID: "a", Widgets: []notify.Widget{{Type: "big", Value: &v}}}, now)
+	ttl := 1
+	s.put(notify.Page{ID: "b", TTL: &ttl, Show: true, Widgets: []notify.Widget{{Type: "text", Text: "hi"}}}, now.Add(time.Millisecond))
+	got, _ := s.list(now)
+	if len(got) != 2 || got[0].ID != "a" || got[1].show != 1 {
+		t.Fatalf("order / show: %+v", got)
+	}
+	if got, _ := s.list(now.Add(2 * time.Second)); len(got) != 1 {
+		t.Fatalf("b expires after 1 s: %d left", len(got))
+	}
+	for i := 0; i < notify.MaxPages+2; i++ {
+		s.put(notify.Page{ID: string(rune('c' + i)), Widgets: []notify.Widget{{Type: "text"}}}, now.Add(time.Duration(i+2)*time.Millisecond))
+	}
+	if got, _ := s.list(now); len(got) != notify.MaxPages || got[0].ID == "a" {
+		t.Fatalf("the oldest goes beyond %d: %d, first %s", notify.MaxPages, len(got), got[0].ID)
+	}
+	if ids := s.remove("", true); len(ids) != notify.MaxPages {
+		t.Fatalf("remove all: %v", ids)
+	}
+}
+
+func TestNoteMessage(t *testing.T) {
+	now := time.Now()
+	n, _ := (&notify.Inbox{}).Add(notify.Message{Title: "Build", Level: "error", Fields: notify.Fields{{Label: "a", Value: "b"}}, Chart: []float64{1.234, 2}}, now)
+	m := toNote(n, now.Add(time.Second))
+	b, _ := json.Marshal(m)
+	s := string(b)
+	for _, want := range []string{`"icon":"cross"`, `"color":"#FF5560"`, `"fields":[["a","b"]]`, `"chart":[1.2,2]`, `"ttl":599`, `"age":1`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %s in %s", want, s)
+		}
+	}
+}
+
+// A whole session against a fake board on the other end of a pipe.
+func TestSession(t *testing.T) {
+	inbox, pages = &notify.Inbox{}, newPageStore()
+	slowC, gpuR = sysstat.StartCollectors(), &sysstat.GPUReader{}
+	pc, boardEnd := net.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- session(pc, "test") }()
+
+	lines := make(chan map[string]any, 100)
+	go func() {
+		sc := bufio.NewScanner(boardEnd)
+		sc.Buffer(make([]byte, 64<<10), 64<<10)
+		for sc.Scan() {
+			var m map[string]any
+			if json.Unmarshal(sc.Bytes(), &m) == nil {
+				lines <- m
+			}
+		}
+		close(lines)
+	}()
+	next := func(typ string) map[string]any {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		for {
+			select {
+			case m := <-lines:
+				if m["t"] == typ {
+					return m
+				}
+			case <-deadline:
+				t.Fatalf("no %q line", typ)
+			}
+		}
+	}
+	if hi := next("hi"); hi["agent"] != "tft-esp" {
+		t.Fatalf("hello: %v", hi)
+	}
+	m := next("m")
+	if _, ok := m["cores"].([]any); !ok || m["time"] == "" {
+		t.Fatalf("metrics: %v", m)
+	}
+	next("s")
+	if n := next("n"); len(n["list"].([]any)) != 0 {
+		t.Fatalf("no notices yet: %v", n)
+	}
+
+	note, _ := inbox.Add(notify.Message{Title: "Ship it?", Level: "action", Buttons: []string{"Yes", "No"}}, time.Now())
+	n := next("n")
+	got := n["list"].([]any)[0].(map[string]any)
+	if got["id"] != note.ID || got["icon"] != "bell" {
+		t.Fatalf("notice line: %v", got)
+	}
+	answer := make(chan notify.Answer)
+	go func() { answer <- inbox.Wait(note.ID, 3*time.Second) }()
+	boardEnd.Write([]byte(`{"t":"hi","proto":1,"fw":"test","board":"esp32","fps":58,"up":1000}` + "\n"))
+	boardEnd.Write([]byte(`WIFI up some log line` + "\n"))
+	boardEnd.Write([]byte(`{"t":"btn","id":"` + note.ID + `","b":"Yes"}` + "\n"))
+	if a := <-answer; a.Result != "button" || a.Button != "Yes" {
+		t.Fatalf("the tap answers the sender: %+v", a)
+	}
+	if b := boardNow(); b.FPS != 58 || b.FW != "test" || !b.Connected {
+		t.Fatalf("board state: %+v", b)
+	}
+
+	v := 75.0
+	pages.put(notify.Page{ID: "ci", Title: "CI", Widgets: []notify.Widget{{Type: "gauge", Label: "Coverage", Value: &v}}}, time.Now())
+	p := next("p")
+	pg := p["list"].([]any)[0].(map[string]any)
+	if pg["id"] != "ci" || pg["w"].([]any)[0].(map[string]any)["value"].(float64) != 75 {
+		t.Fatalf("page line: %v", pg)
+	}
+	boardEnd.Close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the session must end when the board goes away")
+	}
+	if boardNow().Connected {
+		t.Fatal("still connected")
+	}
+}
+
+func TestHandleContract(t *testing.T) {
+	inbox, pages = &notify.Inbox{}, newPageStore()
+	r := handle(notify.Request{Cmd: "notify", Message: &notify.Message{Title: "hello", Buttons: []string{"OK"}}})
+	if !r.OK {
+		t.Fatal(r.Error)
+	}
+	id := r.Data.(notify.Notice).ID
+	go func() { time.Sleep(20 * time.Millisecond); inbox.Answer(id, "OK", "touch", time.Now()) }()
+	if a := handle(notify.Request{Cmd: "wait", ID: id, Timeout: 2}); a.Data.(notify.Answer).Button != "OK" {
+		t.Fatalf("wait: %+v", a)
+	}
+	if r := handle(notify.Request{Cmd: "page", Screen: &notify.Page{ID: "p", Widgets: []notify.Widget{{Type: "text", Text: "x"}}}}); !r.OK {
+		t.Fatal(r.Error)
+	}
+	if r := handle(notify.Request{Cmd: "pages"}); len(r.Data.([]notify.Page)) != 1 {
+		t.Fatalf("pages: %+v", r)
+	}
+	if r := handle(notify.Request{Cmd: "flash"}); r.Error != "unknown cmd" {
+		t.Fatalf("tft-notify counts on this exact error to skip a daemon: %q", r.Error)
+	}
+}
+
+func TestRateWindow(t *testing.T) {
+	var w = rateWindow{span: time.Second}
+	t0 := time.Unix(0, 0)
+	if r := w.add(t0, 0); r != 0 {
+		t.Fatalf("one reading: %v", r)
+	}
+	at := func(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }
+	if r := w.add(at(100), 500); r != 500 { // the first second: never more than the bytes over a whole second
+		t.Fatalf("start-up must not spike: %v", r)
+	}
+	for ms := 200; ms <= 2000; ms += 100 { // quiet for two seconds
+		w.add(at(ms), 500)
+	}
+	// 1000 bytes in one 100 ms tick, then nothing: 1000/s for a whole second, then 0
+	var rs []float64
+	for ms := 2100; ms <= 3300; ms += 100 {
+		v := uint64(500)
+		if ms >= 2100 {
+			v = 1500
+		}
+		rs = append(rs, w.add(at(ms), v))
+	}
+	for i, r := range rs[:10] { // 2.1 s .. 3.0 s: the burst is inside the last second
+		if r < 999 || r > 1001 {
+			t.Errorf("at %d ms: %v, want 1000 (all %v)", 2100+100*i, r, rs)
+		}
+	}
+	if rs[len(rs)-1] != 0 { // 3.3 s: it has left the window
+		t.Errorf("after the window: %v", rs)
+	}
+	if r := w.add(at(3400), 10); r != 0 { // the counter went back: start again
+		t.Errorf("reset: %v", r)
+	}
+}
+
+func TestZones(t *testing.T) {
+	madrid, _ := time.LoadLocation("Europe/Madrid")
+	t.Setenv("TZ", "Europe/Madrid")
+	prev := time.Local
+	time.Local = madrid
+	defer func() { time.Local = prev }()
+	winter := time.Date(2026, 11, 26, 12, 0, 0, 0, madrid)
+	z := zonesAt("local, America/Argentina/Buenos_Aires, Nowhere/Atlantis", winter)
+	if len(z) != 2 || z[0].City != "Madrid" || z[0].CC != "es" || z[0].Off != 0 {
+		t.Fatalf("local: %+v", z)
+	}
+	if z[1].City != "Buenos Aires" || z[1].CC != "ar" || z[1].Off != -4*3600 { // CET +1, Argentina -3
+		t.Fatalf("Argentina in winter: %+v", z[1])
+	}
+	summer := time.Date(2026, 7, 1, 12, 0, 0, 0, madrid)
+	if z := zonesAt("America/Argentina/Buenos_Aires", summer); z[0].Off != -5*3600 { // CEST +2
+		t.Fatalf("Argentina in summer: %+v", z)
+	}
+}
