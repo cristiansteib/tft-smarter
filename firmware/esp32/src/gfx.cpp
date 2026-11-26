@@ -63,6 +63,12 @@ static void shotTile(Spr &s, int tx, int ty, int w, int h) {
 }
 static uint8_t cur;
 
+uint8_t *gfxScratch(int i, size_t &cap) {
+  lcd.waitDMA();
+  cap = TW * TH * 2;
+  return (uint8_t *)tiles[i & 1].getBuffer();
+}
+
 void gfxBegin() {
   for (auto &t : tiles) { t.setColorDepth(16); t.createSprite(TW, TH); }
 }

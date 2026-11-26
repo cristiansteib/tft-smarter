@@ -6,7 +6,8 @@
 
 void setup() {
   Serial.setRxBufferSize(4096);
-  Serial.begin(115200);
+  Serial.begin(921600);   // 8x the old link: room for video frames and quick screenshots
+  linkUartWatch();
   hwInit();
   // The big blocks first, while the heap is in one piece: the UI's tiles and chart buffers, then the model (in
   // linkStart), and only then WiFi, whose many small buffers would otherwise leave no room for them, or leave the

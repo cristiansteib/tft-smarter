@@ -45,7 +45,21 @@ tft-esp screen gpu                # show a screen: home cores processes memory g
                                   # clock settings, or a page id; clock/2 = the Clock's world page
 tft-esp bright 40                 # 10..100 %, kept on the board (-bright N sets it at every connection)
 tft-esp shot shot.png             # a pixel-exact screenshot, over USB or WiFi
+tft-esp touch tap 82 108          # a virtual finger: tap X Y, long X Y, swipe X Y DX DY
+tft-esp video clip.mp4            # play a video (a file, a URL through yt-dlp, or "test"): --fps --width --q --secs
 ```
+
+**Video** goes over USB at 921600 baud as JPEG frames (ffmpeg encodes them on the PC). It plays in real time: frames
+the board cannot draw in time are skipped, not slowed down. The ESP32's JPEG decoder is the limit, about 100 ms for a
+full-screen frame, while the next frame arrives during the decode. Measured with the test card:
+
+| `--width` | `--q` | shown | frame | arrives in | drawn in |
+|---|---|---|---|---|---|
+| 480 (full screen) | 18 | 9 fps | 4.9 KB | 60 ms | 106 ms |
+| 320 (centred) | 10 | 7 fps | 5.1 KB | 62 ms | 52 ms |
+
+So `--fps 10` at full width shows nearly every frame. While a video plays, the dashboard pauses and lends its two
+drawing tiles as frame buffers; it comes back 1.5 s after the last frame.
 
 `tft-notify` works as before and reaches every running screen; `TFT_DAEMON=tft-esp tft-notify ...` targets one.
 ESP32 extras: `-i ICON`, `--chart 1,2,3`, `-B Label` (buttons), and pages:

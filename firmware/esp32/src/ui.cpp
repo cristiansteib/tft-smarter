@@ -2,6 +2,7 @@
 // SCREENS, in its own file; ui_core.h is what they share.
 #include "ui.h"
 #include "ui_core.h"
+#include "video.h"
 
 // ============================================================================================================
 // state
@@ -159,7 +160,15 @@ static void pollTouch() {
   if (now - last < 20) return;
   last = now;
   int16_t x, y;
-  bool d = touchRead(x, y);
+  bool d;
+  static uint32_t fakeT0; static bool faking;      // a virtual finger from the PC: pressed, moving, then lifted
+  if (fakeTouch.pending) { fakeTouch.pending = false; faking = true; fakeT0 = now; }
+  if (faking) {
+    float p = clamp01((now - fakeT0) / (float)fakeTouch.ms);
+    x = fakeTouch.x + fakeTouch.dx * p; y = fakeTouch.y + fakeTouch.dy * p;
+    d = now - fakeT0 < fakeTouch.ms;
+    if (!d) faking = false;
+  } else d = touchRead(x, y);
   if (d) {
     lastTouch = now;
     if (!down) { down = true; longSent = false; t0 = now; x0 = x1 = x; y0 = y1 = y; return; }
@@ -237,6 +246,9 @@ void uiFrame() {
   uint32_t t = millis();
   dt = fminf((t - frameT) / 1000.0f, 0.05f);
   frameT = now = t;
+  static bool wasVideo;
+  if (videoShow()) { wasVideo = true; delay(1); return; }   // a video is playing: it has the panel to itself
+  if (wasVideo) { wasVideo = false; fullRepaint = true; }    // it stopped: the dashboard comes back whole
   readModel();
   pollTouch();
   animate();

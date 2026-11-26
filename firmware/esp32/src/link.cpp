@@ -1,6 +1,7 @@
 // The link's transport: WiFi (joining, USB commands to set it), the TCP server, USB, line buffers and what goes
 // back to the PC. What the lines say is proto.cpp's.
 #include "link.h"
+#include "video.h"
 #include "model.h"
 #include "gfx.h"
 #include "proto.h"
@@ -120,9 +121,31 @@ static void wifiCommand(const char *c) {
 }
 
 // one line buffer per source: USB and the network can both be talking
-struct LineBuf { char b[LINE_MAX + 1]; size_t n; bool skip; };
+struct LineBuf {
+  char b[LINE_MAX + 1]; size_t n; bool skip;
+  uint8_t vhdr; uint32_t vlen, vgot, vstart; uint8_t *vdst;   // a video packet: its length bytes, then the JPEG
+};
+static volatile uint32_t uartErrors;   // bytes the UART lost (its buffer overflowed): in the hello line
+// A packet that has not finished in 1 s lost bytes on the way: dropped, so the stream finds its feet again.
+static void videoDeadline(LineBuf &L) {
+  if ((L.vhdr || L.vlen) && millis() - L.vstart > 1000) {
+    if (L.vdst) videoAbort();
+    L.vhdr = 0; L.vlen = 0; L.vdst = nullptr; L.n = 0; L.skip = false;
+  }
+}
 static LineBuf usbBuf, netBuf;
 static void feed(LineBuf &L, uint8_t c, bool usb) {
+  if (L.vhdr) {                                  // the 3 length bytes of a video packet
+    L.vlen |= (uint32_t)c << (8 * (3 - L.vhdr));
+    if (--L.vhdr == 0) { L.vgot = 0; L.vdst = videoClaim(L.vlen); }
+    return;
+  }
+  if (L.vlen) {                                  // its JPEG (dropped when there is nowhere to put it)
+    if (L.vdst) L.vdst[L.vgot] = c;
+    if (++L.vgot == L.vlen) { if (L.vdst) videoCommit(millis() - L.vstart); L.vlen = 0; L.vdst = nullptr; }
+    return;
+  }
+  if (c == 0x02 && L.n == 0) { L.vhdr = 3; L.vlen = 0; L.vstart = millis(); return; }   // a line never starts with 0x02: a video packet
   if (c == '\n' || c == '\r') {
     if (L.n && !L.skip) {
       L.b[L.n] = 0;
@@ -141,13 +164,15 @@ static void linkWrite(const char *line);
 // tried again on the next pass.
 static bool sendHello() {
   char b[256];
-  snprintf(b, sizeof b, "{\"t\":\"hi\",\"proto\":1,\"fw\":\"%s\",\"board\":\"esp32\",\"w\":480,\"h\":320,\"fps\":%u,\"loops\":%u,\"busy\":%u,\"worst\":%u,\"heap\":%u,\"block\":%u,\"rssi\":%d,\"up\":%lu}",
-           FW_VERSION, statFps, statLoops, statBusy, statWorst, (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), linkRssi(), (unsigned long)millis());
+  snprintf(b, sizeof b, "{\"t\":\"hi\",\"proto\":1,\"fw\":\"%s\",\"board\":\"esp32\",\"w\":480,\"h\":320,\"fps\":%u,\"loops\":%u,\"busy\":%u,\"worst\":%u,\"heap\":%u,\"block\":%u,\"rssi\":%d,\"uartErr\":%u,\"up\":%lu}",
+           FW_VERSION, statFps, statLoops, statBusy, statWorst, (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), linkRssi(), (unsigned)uartErrors, (unsigned long)millis());
   if (xSemaphoreTake(txLock, 0) != pdTRUE) return false;
   linkWrite(b);
   xSemaphoreGive(txLock);
   return true;
 }
+
+void linkUartWatch() { Serial.onReceiveError([](hardwareSerial_error_t) { uartErrors++; }); }
 
 static void linkTask(void *) {
   uint32_t helloAt = 0;
@@ -155,19 +180,24 @@ static void linkTask(void *) {
   for (;;) {
     wifiStep();
     if (keepBright) { keepBright = false; linkSaveBright(); }
-    while (Serial.available()) feed(usbBuf, Serial.read(), true);
+    int n;
+    while ((n = Serial.read(buf, min((int)sizeof buf, Serial.available()))) > 0)   // in blocks: a byte at a time
+      for (int i = 0; i < n; i++) feed(usbBuf, buf[i], true);                     // cannot keep up at 921600
+    videoDeadline(usbBuf);
     if (serverUp) {
       WiFiClient c = server.accept();
       if (c) {                                     // the newest PC wins: an older connection may be half dead
         client.stop(); client = c; client.setNoDelay(true);
-        netBuf.n = 0; netBuf.skip = false; xStreamBufferReset(txNet); clientUp = true;
+        if (netBuf.vlen && netBuf.vdst) videoAbort();   // the old connection died in the middle of a video frame
+        netBuf.n = 0; netBuf.skip = false; netBuf.vhdr = 0; netBuf.vlen = 0; netBuf.vdst = nullptr;
+        xStreamBufferReset(txNet); clientUp = true;
         helloAt = 0;                               // say hello right away
         logf("TCP client %s\n", client.remoteIP().toString().c_str());   // the log tells who is connected
       }
       if (clientUp && !client.connected()) { client.stop(); clientUp = false; logf("TCP closed\n"); }
       if (clientUp) {
-        int n;
         while ((n = client.read(buf, sizeof buf)) > 0) for (int i = 0; i < n; i++) feed(netBuf, buf[i], false);
+        videoDeadline(netBuf);
         size_t m;
         while ((m = xStreamBufferReceive(txNet, buf, sizeof buf, 0)) > 0) client.write(buf, m);
       }

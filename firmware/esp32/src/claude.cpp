@@ -55,8 +55,10 @@ static void stage(Spr &s, int ox, int oy, const Rect &q) {
     for (const char *p = S.agents[i].id; *p; p++) seed = seed * 31 + *p;   // its colour and rhythm, from its id
     int x = sx + i * slot + slot / 2;
     miniClaude(s, ox, oy, x, q.y + 54, 17, AGENT_C[seed % 8], S.agents[i].busy, seed % 1000);
-    char name[12];
-    strlcpy(name, S.agents[i].name, sizeof name);
+    char name[12];                               // as much of the project's name as fits its slot (6 px a letter)
+    int fit = min((int)sizeof name - 1, (slot - 4) / 6);
+    strlcpy(name, S.agents[i].name, fit + 1);
+    if ((int)strlen(S.agents[i].name) > fit && fit > 1) name[fit - 1] = '.';
     text(s, ox, oy, x, q.y + 100, name, &fonts::Font0, S.agents[i].busy ? col::TEXT : col::DIM, middle_center);
   }
   if (S.nagents > 6) {

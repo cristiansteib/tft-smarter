@@ -233,6 +233,9 @@ type boardMsg struct {
 	X, Y, W, H int
 	D          string `json:"d"`
 	End        bool   `json:"end"`
+	MS         int    `json:"ms"`   // vack: how long the board took to decode and draw a video frame
+	RX         int    `json:"rx"`   // vack: how long the frame took to arrive
+	Fail       bool   `json:"fail"` // vack: it could not draw it
 }
 
 func line(v any) []byte {

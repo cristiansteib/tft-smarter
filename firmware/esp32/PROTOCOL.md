@@ -1,6 +1,6 @@
 # tft-esp ⇄ ESP32 protocol
 
-One JSON object per line (`\n`), UTF-8, in both directions. The same stream runs over USB serial (115200 baud)
+One JSON object per line (`\n`), UTF-8, in both directions. The same stream runs over USB serial (921600 baud)
 and over TCP port 7777 (WiFi). Every object has a type in `t`; unknown types and unknown keys are ignored, so either
 side can add things without breaking the other. Lines longer than 4 KB are dropped.
 
@@ -19,6 +19,11 @@ board, so they run at the display's frame rate whatever the link does.
 | `go` | `tft-esp screen` | `to`: a screen name or page id, optionally `/N` pages down |
 | `cfg` | on connect (`-bright`), `tft-esp bright` | `bright`: 10..100 % |
 | `shot` | `tft-esp shot` | none: the board answers with its screen |
+| `touch` | `tft-esp touch` | a virtual finger: `x`, `y`, moved by `dx`, `dy` over `ms`, then lifted |
+
+**Video** is the one binary message: the byte 0x02 where a line would start, the frame's length in 3 bytes (little
+endian), then a JPEG of at most 16 KB, no newline. The board draws it scaled to the screen and answers `vack`; the PC
+sends the next frame after that answer (`tft-esp video`).
 
 `m`: `cpu` % · `cores` [% per core] · `ram` % · `swap` % · `ct` CPU °C · `gpu` % · `gt` GPU °C · `vram` % ·
 `gw` / `gl` GPU watts / limit · `dn` / `up` bit/s · `load` [1, 5, 15 min] · `time` "HH:MM:SS" · `upt` uptime s.
@@ -43,6 +48,7 @@ A page: `id` · `title` · `icon` · `color` · `w` [widgets]. A widget is
 | `hi` | on connect and every 5 s | `proto` (1), `fw`, `board` ("esp32"), `w`, `h`, `fps`, `heap`, `rssi` |
 | `btn` | a notice button is tapped | `id`, `b` (the button label) |
 | `dis` | a notice is dismissed on the screen | `id`, or `all`: true |
+| `vack` | a video frame is on the screen | `ms`: how long decoding and drawing it took |
 | `shot` | asked for a screenshot | `x`, `y`, `w`, `h` and `d`: runs of (count, colour hi, colour lo), base64; then `end`: true |
 
 ## USB only: plain-text commands

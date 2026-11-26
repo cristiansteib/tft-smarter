@@ -429,7 +429,7 @@ func Each(req Request, timeout time.Duration) []Reply {
 }
 
 // CallDaemon sends one request to the named daemon only.
-func CallDaemon(name string, req Request, out any, timeout time.Duration) error {
+func CallDaemon(name string, req any, out any, timeout time.Duration) error { // req: a Request, or a daemon's own superset of it
 	for _, d := range AllDaemons() {
 		if d.Name == name {
 			return callOne(d, req, out, timeout)
@@ -438,7 +438,7 @@ func CallDaemon(name string, req Request, out any, timeout time.Duration) error 
 	return fmt.Errorf("unknown daemon %q", name)
 }
 
-func callOne(d Daemon, req Request, out any, timeout time.Duration) error {
+func callOne(d Daemon, req any, out any, timeout time.Duration) error {
 	c, err := net.DialTimeout("unix", d.Socket, 2*time.Second)
 	if err != nil { // not this user's daemon: another user's, shared with everyone
 		c, err = net.DialTimeout("unix", d.Shared, 2*time.Second)

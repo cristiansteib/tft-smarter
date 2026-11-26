@@ -77,6 +77,12 @@ func session(w wire, how string) error {
 		_, err := w.Write(line(v))
 		return err
 	}
+	sendRaw := func(b []byte) error { // a video frame: one write, so no line can land in the middle of it
+		wmu.Lock()
+		defer wmu.Unlock()
+		_, err := w.Write(b)
+		return err
+	}
 	bmu.Lock()
 	board = boardState{Connected: true, Link: how}
 	bmu.Unlock()
@@ -91,7 +97,8 @@ func session(w wire, how string) error {
 	go func() { errc <- readBoard(w, resend) }()
 
 	host, _ := os.Hostname()
-	if err := send(map[string]any{"t": "hi", "agent": "tft-esp", "ver": version.Get(), "host": host}); err != nil {
+	hello := map[string]any{"t": "hi", "agent": "tft-esp", "ver": version.Get(), "host": host}
+	if err := send(hello); err != nil {
 		return err
 	}
 	if startBright > 0 {
@@ -121,8 +128,17 @@ func session(w wire, how string) error {
 		select {
 		case err := <-errc:
 			return err
-		case <-resend:
+		case <-resend: // it restarted (opening USB resets it): everything again, our hello first
 			sentN, sentP, n = ^uint64(0), ^uint64(0), 0
+			if err := send(hello); err != nil {
+				return err
+			}
+		case j := <-videoReq: // streams beside the metrics; the job answers when it is done
+			go func() {
+				st, err := streamVideo(j.opts, sendRaw)
+				j.res <- videoResult{st, err}
+			}()
+			continue
 		case v := <-outbox:
 			if err := send(v); err != nil {
 				return err
@@ -248,6 +264,11 @@ func readBoard(w wire, resend chan<- struct{}) error {
 			inbox.Dismiss(m.ID, m.All, "touch", now)
 		case "shot":
 			shotPart(m)
+		case "vack":
+			select {
+			case vacks <- vack{m.MS, m.RX, m.Fail}:
+			default:
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {

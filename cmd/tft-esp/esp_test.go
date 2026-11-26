@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"net"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -170,22 +172,22 @@ func TestSession(t *testing.T) {
 
 func TestHandleContract(t *testing.T) {
 	inbox, pages = &notify.Inbox{}, newPageStore()
-	r := handle(notify.Request{Cmd: "notify", Message: &notify.Message{Title: "hello", Buttons: []string{"OK"}}})
+	r := handleReq(notify.Request{Cmd: "notify", Message: &notify.Message{Title: "hello", Buttons: []string{"OK"}}})
 	if !r.OK {
 		t.Fatal(r.Error)
 	}
 	id := r.Data.(notify.Notice).ID
 	go func() { time.Sleep(20 * time.Millisecond); inbox.Answer(id, "OK", "touch", time.Now()) }()
-	if a := handle(notify.Request{Cmd: "wait", ID: id, Timeout: 2}); a.Data.(notify.Answer).Button != "OK" {
+	if a := handleReq(notify.Request{Cmd: "wait", ID: id, Timeout: 2}); a.Data.(notify.Answer).Button != "OK" {
 		t.Fatalf("wait: %+v", a)
 	}
-	if r := handle(notify.Request{Cmd: "page", Screen: &notify.Page{ID: "p", Widgets: []notify.Widget{{Type: "text", Text: "x"}}}}); !r.OK {
+	if r := handleReq(notify.Request{Cmd: "page", Screen: &notify.Page{ID: "p", Widgets: []notify.Widget{{Type: "text", Text: "x"}}}}); !r.OK {
 		t.Fatal(r.Error)
 	}
-	if r := handle(notify.Request{Cmd: "pages"}); len(r.Data.([]notify.Page)) != 1 {
+	if r := handleReq(notify.Request{Cmd: "pages"}); len(r.Data.([]notify.Page)) != 1 {
 		t.Fatalf("pages: %+v", r)
 	}
-	if r := handle(notify.Request{Cmd: "flash"}); r.Error != "unknown cmd" {
+	if r := handleReq(notify.Request{Cmd: "flash"}); r.Error != "unknown cmd" {
 		t.Fatalf("tft-notify counts on this exact error to skip a daemon: %q", r.Error)
 	}
 }
@@ -242,5 +244,56 @@ func TestZones(t *testing.T) {
 	summer := time.Date(2026, 7, 1, 12, 0, 0, 0, madrid)
 	if z := zonesAt("America/Argentina/Buenos_Aires", summer); z[0].Off != -5*3600 { // CEST +2
 		t.Fatalf("Argentina in summer: %+v", z)
+	}
+}
+
+func TestTouchMsg(t *testing.T) {
+	m, err := touchMsg([]string{"swipe", "400", "160", "-200", "0"})
+	if err != nil || m["dx"] != -200 || m["ms"] != 250 || m["x"] != 400 {
+		t.Fatalf("swipe: %v %v", m, err)
+	}
+	if m, _ := touchMsg([]string{"long", "10", "20"}); m["ms"] != 900 {
+		t.Fatalf("long: %v", m)
+	}
+	for _, bad := range [][]string{{"tap"}, {"tap", "x", "1"}, {"swipe", "1", "2"}, {"pinch", "1", "2"}} {
+		if _, err := touchMsg(bad); err == nil {
+			t.Errorf("must fail: %v", bad)
+		}
+	}
+}
+
+func handleReq(r notify.Request) ctlResp { return handle(espRequest{Request: r}) }
+
+func TestVideoFraming(t *testing.T) {
+	jpg := []byte{0xFF, 0xD8, 1, 2, 0xFF, 0x00, 3, 0xFF, 0xD9}
+	p := videoPacket(jpg)
+	if p[0] != 2 || p[1] != 9 || p[2] != 0 || p[3] != 0 || !bytes.Equal(p[4:], jpg) {
+		t.Fatalf("packet: % x", p)
+	}
+	stream := append(append([]byte{0, 0}, jpg...), jpg...) // junk before, then two frames back to back
+	r := bufio.NewReader(bytes.NewReader(stream))
+	for i := 0; i < 2; i++ {
+		got, err := nextJPEG(r)
+		if err != nil || !bytes.Equal(got, jpg) {
+			t.Fatalf("frame %d: % x %v", i, got, err)
+		}
+	}
+	if _, err := nextJPEG(r); err == nil {
+		t.Fatal("the stream is over")
+	}
+}
+
+func TestVideoTestCard(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg")
+	}
+	var frames [][]byte
+	st, err := streamVideo(videoOpts{Src: "test", FPS: 10, Width: 160, Quality: 8, Secs: 1}, func(b []byte) error {
+		frames = append(frames, b)
+		vacks <- vack{ms: 5} // the board answers at once
+		return nil
+	})
+	if err != nil || st.Frames < 8 || st.Frames != len(frames) || st.DecodeMs != 5 || frames[0][0] != 2 {
+		t.Fatalf("stats %+v err %v (%d sent)", st, err, len(frames))
 	}
 }

@@ -3,10 +3,12 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cristiansteib/tft-smarter/internal/notify"
@@ -63,7 +65,7 @@ func serve(l net.Listener, only map[string]bool) {
 			sc.Buffer(make([]byte, 256<<10), 256<<10)
 			enc := json.NewEncoder(c)
 			for sc.Scan() {
-				var r notify.Request
+				var r espRequest
 				if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
 					enc.Encode(ctlResp{Error: "bad json"})
 					continue
@@ -78,9 +80,15 @@ func serve(l net.Listener, only map[string]bool) {
 	}
 }
 
-func handle(r notify.Request) ctlResp {
+// espRequest is the control socket's request: the shared contract, plus what only tft-esp does.
+type espRequest struct {
+	notify.Request
+	Video *videoOpts `json:"video,omitempty"`
+}
+
+func handle(r espRequest) ctlResp {
 	now := time.Now()
-	if data, err, ok := inbox.Serve(r, now); ok { // notify, notices, notice, dismiss, wait: as tft-monitor does
+	if data, err, ok := inbox.Serve(r.Request, now); ok { // notify, notices, notice, dismiss, wait: as tft-monitor does
 		if err != nil {
 			return ctlResp{Error: err.Error()}
 		}
@@ -122,6 +130,29 @@ func handle(r notify.Request) ctlResp {
 			return ctlResp{Error: "the board is not connected"}
 		}
 		return ctlResp{OK: true}
+	case "video":
+		if r.Video == nil {
+			return ctlResp{Error: "no video"}
+		}
+		if !boardNow().Connected {
+			return ctlResp{Error: "the board is not connected"}
+		}
+		j := &videoJob{opts: *r.Video, res: make(chan videoResult, 1)}
+		videoReq <- j
+		res := <-j.res
+		if res.err != nil {
+			return ctlResp{Error: res.err.Error()}
+		}
+		return ctlResp{OK: true, Data: res.stats}
+	case "touch":
+		m, err := touchMsg(strings.Fields(r.ID))
+		if err != nil {
+			return ctlResp{Error: err.Error()}
+		}
+		if !toBoard(m) {
+			return ctlResp{Error: "the board is not connected"}
+		}
+		return ctlResp{OK: true}
 	case "shot":
 		if r.Path == "" {
 			return ctlResp{Error: "give a path for the PNG"}
@@ -137,4 +168,31 @@ func handle(r notify.Request) ctlResp {
 		return ctlResp{OK: true, Data: map[string]any{"daemon": "tft-esp", "monitor": version.Get(), "version": version.Get(), "protocol": boardProto, "api": version.API}}
 	}
 	return ctlResp{Error: "unknown cmd"}
+}
+
+// touchMsg turns "tap X Y", "long X Y" or "swipe X Y DX DY" into the board's virtual-finger message.
+func touchMsg(f []string) (map[string]any, error) {
+	usage := fmt.Errorf("touch: tap X Y | long X Y | swipe X Y DX DY (screen pixels, 480 x 320)")
+	if len(f) < 3 {
+		return nil, usage
+	}
+	n := make([]int, len(f)-1)
+	for i, v := range f[1:] {
+		var err error
+		if n[i], err = strconv.Atoi(v); err != nil {
+			return nil, usage
+		}
+	}
+	m := map[string]any{"t": "touch", "x": n[0], "y": n[1]}
+	switch {
+	case f[0] == "tap" && len(n) == 2:
+		m["ms"] = 80
+	case f[0] == "long" && len(n) == 2:
+		m["ms"] = 900
+	case f[0] == "swipe" && len(n) == 4:
+		m["dx"], m["dy"], m["ms"] = n[2], n[3], 250
+	default:
+		return nil, usage
+	}
+	return m, nil
 }

@@ -9,6 +9,10 @@ void linkSend(const char *line);                  // queue one JSON line for the
 void linkSendBlocking(const char *line);          // the same, waiting for room instead of dropping (screenshots)
 extern volatile bool shotWanted;                  // the PC asked for a screenshot (tft-esp shot)
 void linkKeepBright();                            // the brightness changed on the board: keep it in flash (core 0 does it)
+// A virtual finger from the PC (tft-esp touch): pressed at x, y, moved by dx, dy over ms, then lifted. The UI reads it
+// in place of the panel, so taps, long presses, swipes and scrolls go through the real gesture code.
+struct FakeTouch { volatile bool pending; int16_t x, y, dx, dy; uint16_t ms; };
+extern FakeTouch fakeTouch;
 extern char gotoWanted[65];                         // the PC asked for a screen by name (tft-esp screen); "" = nothing pending
 bool linkWifiUp();
 void linkNetText(char *buf, size_t n);            // "192.168.0.40" / "joining Fibertel 408" / "usb only"
@@ -17,3 +21,4 @@ bool linkPcConnected();                           // a line from tft-esp in the 
 
 // The renderer reports its frame rate here; the hello line carries it to the PC.
 extern volatile uint16_t statFps, statLoops, statBusy, statWorst;   // painted frames/s, loop passes/s, % of the time painting, slowest frame ms
+void linkUartWatch();   // count the bytes the UART loses (after Serial.begin)

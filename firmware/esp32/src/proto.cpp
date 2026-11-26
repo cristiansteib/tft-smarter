@@ -9,6 +9,7 @@ Model *modelPtr;
 SemaphoreHandle_t modelLock;
 volatile bool shotWanted;
 char gotoWanted[65];
+FakeTouch fakeTouch;
 
 uint16_t parse565(const char *hex, uint16_t fallback) {
   if (!hex || hex[0] != '#' || strlen(hex) != 7) return fallback;
@@ -174,6 +175,10 @@ void handleLine(const char *line, size_t len) {
     shotWanted = true;
   } else if (!strcmp(t, "go")) {
     copyStr(gotoWanted, sizeof gotoWanted, doc["to"]);
+  } else if (!strcmp(t, "touch")) {
+    fakeTouch.x = doc["x"] | 0; fakeTouch.y = doc["y"] | 0; fakeTouch.dx = doc["dx"] | 0; fakeTouch.dy = doc["dy"] | 0;
+    fakeTouch.ms = max(40, min(3000, (int)(doc["ms"] | 80)));
+    fakeTouch.pending = true;
   } else if (!strcmp(t, "cfg")) {
     if (doc["bright"].is<int>()) { gfxSetBright(doc["bright"].as<int>()); linkSaveBright(); }
   }

@@ -15,6 +15,7 @@ import (
 
 // The board's name on the network (mDNS) and its port. Over USB the same protocol runs on the serial port.
 const (
+	boardBaud = 921600 // USB: 8x the Mega's link, room for video frames and quick screenshots
 	boardHost = "tft-esp.local"
 	boardPort = 7777
 )
@@ -71,7 +72,7 @@ func open(port string) (wire, string, error) {
 		}
 	}
 	if kind == "serial" {
-		p, err := serial.Open(addr, &serial.Mode{BaudRate: 115200})
+		p, err := serial.Open(addr, &serial.Mode{BaudRate: boardBaud})
 		if err != nil {
 			return nil, "", err
 		}

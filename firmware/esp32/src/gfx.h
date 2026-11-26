@@ -92,6 +92,8 @@ void flag(Spr &s, int ox, int oy, int x, int y, int w, int h, const char *cc);
 // has inside the tile; the sprite clips the rest).
 typedef void (*Layer)(Spr &s, int ox, int oy, const Rect &tile, void *ctx);
 void gfxBegin();
+// Tile i's memory (0 or 1), lent while nothing is composited (a video plays): cap is its size in bytes.
+uint8_t *gfxScratch(int i, size_t &cap);
 void paint(const Rect &r, uint16_t bg, Layer *layers, void **ctx, int n);
 // Screenshot: while on, paint() sends its tiles to the PC (run-length encoded, base64, 4 rows per line) instead of
 // to the panel. One full-screen paint with it on is a pixel-exact picture of the screen.
