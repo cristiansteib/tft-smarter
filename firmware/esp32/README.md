@@ -19,8 +19,11 @@ Docker → Docker, Claude → Claude, a process list → processes...). Screens 
 - **Memory**, **GPU** (load, VRAM, power, heat, last minute), **Network** (rates, traffic, ping), **Disks** (every
   filesystem, load averages, uptime), **Docker** (running, unhealthy by name, the biggest containers).
 - **Claude**: context, 5-hour and weekly usage in Claude's colours (the rings sweep in), when the window resets, and a
-  stage: Claude's starburst, turning while anything works, and a little Claude for every Claude Code session running
-  on the PC, each in its own colour, bobbing and typing while busy, dozing when idle, with its project's name.
+  stage with the Claude Code mascot in a mood from the usage: asleep when nothing runs, happy with room to spare,
+  focused at work, worried near a limit, angry when it burns the 5-hour budget faster than the window passes (the
+  pace, shown under it) or juggles three sessions or more. It breathes, blinks, glances around, hops, sweats or
+  steams; tap it to see each mood. Beside it, a little one for every Claude Code session running on the PC, each in
+  its own colour, walking and typing while busy, asleep when idle, with its project's name.
 - **Clock**: three pages, swipe up / down: digital (seconds round a ring), analog (sweeping hands), and world time:
   this machine's zone and Argentina's by default, each with its flag (`tft-esp -zones local,America/Argentina/Buenos_Aires`,
   up to four).

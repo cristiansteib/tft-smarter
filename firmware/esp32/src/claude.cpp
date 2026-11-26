@@ -1,4 +1,6 @@
-// CLAUDE: the three limits as rings, and a stage with a little Claude for every session
+// CLAUDE: the three limits as rings, and a stage with the Claude Code mascot, in a mood from the usage, and a little
+// one for every session
+#include "mascot.h"
 #include "ui_core.h"
 
 static const Rect CL_STAGE = {8, 200, 464, 116};
@@ -9,42 +11,57 @@ static Spring sClaude[3];
 static uint16_t claudeArc(float t, void *) {   // peach to Claude's terra cotta, coral near the limit
   return t < 0.8f ? mix(rgb(246, 196, 166), col::CLAUDE, t / 0.8f) : mix(col::CLAUDE, col::CORAL, (t - 0.8f) / 0.2f);
 }
-static bool anyAgentBusy() { for (int i = 0; i < S.nagents; i++) if (S.agents[i].busy) return true; return S.busy; }
-
-// A little Claude: the starburst with two eyes. Working, it bobs, turns its rays and types (three dots above);
-// idle, it dims, closes its eyes and dozes (a z floats up). seed staggers the motion between agents.
-static void miniClaude(Spr &s, int ox, int oy, int x, int y, float r, uint16_t c, bool busy, uint32_t seed) {
-  float ph = (now + seed * 377) / 1000.0f;
-  if (busy) y += (int)(sinf(ph * 6.0f) * 3);
-  uint16_t body = busy ? c : mix(col::CARD, c, 0.45f);
-  icon(s, ox, oy, x, y, (int)r, "claude", body, busy ? now + seed * 997 : 0);
-  s.fillSmoothCircle(x + ox, y + oy, r * 0.5f, body);      // a face on the starburst
-  if (busy) {
-    bool blink = fmodf(ph + seed * 0.37f, 3.1f) < 0.12f;
-    float eh = blink ? 0.6f : r * 0.11f;
-    s.fillSmoothRoundRect(x - r * 0.24f - 1 + ox, y - eh + oy, 3, eh * 2 + 1, 1, col::BG);
-    s.fillSmoothRoundRect(x + r * 0.24f - 2 + ox, y - eh + oy, 3, eh * 2 + 1, 1, col::BG);
-    for (int k = 0; k < 3; k++) {                            // typing dots
-      float on = fmodf(ph * 3 + k * 0.33f, 1.0f) < 0.5f ? 1 : 0.35f;
-      s.fillSmoothCircle(x - 6 + k * 6 + ox, y - r - 9 + oy, 2, mix(col::CARD, c, on));
-    }
-  } else {
-    s.drawFastHLine(x - r * 0.34f + ox, y + oy, r * 0.22f, col::BG);   // eyes shut
-    s.drawFastHLine(x + r * 0.12f + ox, y + oy, r * 0.22f, col::BG);
-    float z = fmodf(ph * 0.5f + seed * 0.21f, 1.0f);            // a z drifting up and fading
-    text(s, ox, oy, x + r * 0.7f + z * 6, y - r * 0.6f - z * 16, "z", &fonts::Font2, mix(col::DIM, col::CARD, z), middle_center);
-  }
+static int busyAgents() {
+  int n = 0;
+  for (int i = 0; i < S.nagents; i++) n += S.agents[i].busy;
+  return n ? n : S.busy;
 }
 
-// the stage: Claude itself on the left, a little Claude for every session running on this machine
+// How Claude feels, from the usage: asleep when nothing runs; angry when it burns the 5-hour budget much faster than
+// the window passes (pace: the share used over the share of the window gone) or juggles many sessions; worried near a
+// limit; happy with room to spare; otherwise focused. why says it in a few words.
+static Mood moodNow(char *why, size_t n) {
+  int busy = busyAgents();
+  float pace = -1;
+  if (S.s5h >= 0 && S.reset >= 0 && S.reset < 300) {
+    float gone = (300 - S.reset) / 3.0f;           // % of the window gone
+    if (gone >= 5) pace = S.s5h / gone;
+  }
+  if (!busy) { snprintf(why, n, "resting"); return Mood::Sleepy; }
+  if (pace > 1.4f) { snprintf(why, n, "burning %.1fx", pace); return Mood::Angry; }
+  if (busy >= 3) { snprintf(why, n, "juggling %d", busy); return Mood::Angry; }
+  if (S.ctx >= 85) { snprintf(why, n, "context full"); return Mood::Worried; }
+  if (S.s5h >= 80 || S.wk >= 85) { snprintf(why, n, "running low"); return Mood::Worried; }
+  if (S.s5h < 50 && pace <= 1.0f) { snprintf(why, n, "all good"); return Mood::Happy; }
+  snprintf(why, n, pace > 0 ? "on it, %.1fx" : "on it", pace);
+  return Mood::Focused;
+}
+
+// The mood shown holds for 3 s at least: numbers near a threshold would make it flicker. A tap on Claude shows the
+// next mood for a few seconds (all five, one tap at a time).
+static Mood shownMood;
+static char shownWhy[24];
+static uint32_t moodSince, demoUntil;
+static uint8_t demoMood;
+static void updateMood() {
+  static const char *DEMO[5] = {"sleepy", "happy", "focused", "worried", "angry"};
+  if (now < demoUntil) { shownMood = (Mood)demoMood; strlcpy(shownWhy, DEMO[demoMood], sizeof shownWhy); return; }
+  char why[24];
+  Mood m = moodNow(why, sizeof why);
+  if (m != shownMood && now - moodSince < 3000) return;
+  if (m != shownMood) moodSince = now;
+  shownMood = m;
+  strlcpy(shownWhy, why, sizeof shownWhy);
+}
+
+// the stage: Claude itself on the left, a little one for every session running on this machine (in its colour,
+// wandering a little while it works, typing dots above; asleep when idle)
 static void stage(Spr &s, int ox, int oy, const Rect &q) {
   card(s, ox, oy, q);
-  bool work = anyAgentBusy();
-  int lx = q.x + 58, ly = q.y + 52;
-  float halo = work ? 0.16f + 0.1f * sinf(now / 400.0f) : 0.1f;
-  s.fillSmoothCircle(lx + ox, ly + oy, 44, mix(col::CARD, col::CLAUDE, halo));
-  icon(s, ox, oy, lx, ly, 36, "claude", col::CLAUDE, work ? now : 0);
-  text(s, ox, oy, lx, q.y + 106, work ? "working" : "idle", &fonts::Font2, work ? col::CLAUDE : col::DIM, middle_center);
+  updateMood();
+  int lx = q.x + 60;
+  mascot(s, ox, oy, lx, q.y + 84, 6, col::CLAUDE, shownMood, 1);
+  text(s, ox, oy, lx, q.y + 104, shownWhy, &fonts::Font2, shownMood == Mood::Sleepy ? col::DIM : col::CLAUDE, middle_center);
   int sx = q.x + 124, slot = (q.w - 124 - 8) / 6;
   if (!S.nagents) {
     text(s, ox, oy, sx + 8, q.y + 52, "no Claude Code sessions running", &fonts::FreeSans9pt7b, col::DIM, middle_left);
@@ -53,13 +70,20 @@ static void stage(Spr &s, int ox, int oy, const Rect &q) {
   for (int i = 0; i < min((int)S.nagents, 6); i++) {
     uint32_t seed = 0;
     for (const char *p = S.agents[i].id; *p; p++) seed = seed * 31 + *p;   // its colour and rhythm, from its id
+    bool busy = S.agents[i].busy;
     int x = sx + i * slot + slot / 2;
-    miniClaude(s, ox, oy, x, q.y + 54, 17, AGENT_C[seed % 8], S.agents[i].busy, seed % 1000);
+    if (busy) x += (int)(sinf((now + seed % 5000) / (1700.0f + seed % 900)) * 3);   // wandering
+    mascot(s, ox, oy, x, q.y + 76, 3, AGENT_C[seed % 8], busy ? Mood::Focused : Mood::Sleepy, seed % 1000);
+    if (busy)
+      for (int k = 0; k < 3; k++) {             // typing
+        float on = fmodf((now + seed % 1000) / 333.0f + k * 0.33f, 1.0f) < 0.5f ? 1 : 0.35f;
+        s.fillRect(x - 7 + k * 6 + ox, q.y + 32 + oy, 3, 3, mix(col::CARD, AGENT_C[seed % 8], on));
+      }
     char name[12];                               // as much of the project's name as fits its slot (6 px a letter)
     int fit = min((int)sizeof name - 1, (slot - 4) / 6);
     strlcpy(name, S.agents[i].name, fit + 1);
     if ((int)strlen(S.agents[i].name) > fit && fit > 1) name[fit - 1] = '.';
-    text(s, ox, oy, x, q.y + 100, name, &fonts::Font0, S.agents[i].busy ? col::TEXT : col::DIM, middle_center);
+    text(s, ox, oy, x, q.y + 100, name, &fonts::Font0, busy ? col::TEXT : col::DIM, middle_center);
   }
   if (S.nagents > 6) {
     char b[8];
@@ -105,7 +129,15 @@ static void animate() {
 
 static void enter(int) { for (auto &c : sClaude) c.snap(0); }   // its rings sweep in from empty
 
+static void tap(int x, int cy) {
+  if (x >= CL_STAGE.x + 124 || cy < 140) return;   // Claude itself, on the stage
+  demoMood = now < demoUntil ? (demoMood + 1) % 5 : (uint8_t)shownMood;
+  if (now >= demoUntil) demoMood = (demoMood + 1) % 5;
+  demoUntil = now + 6000;
+  moodSince = now;
+}
+
 const Screen claudeScreen = {
   .name = "claude", .title = "Claude", .icon = "claude",
-  .draw = draw, .regions = regions, .animate = animate, .enter = enter,
+  .draw = draw, .regions = regions, .animate = animate, .enter = enter, .tap = tap,
 };
