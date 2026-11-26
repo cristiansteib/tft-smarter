@@ -101,10 +101,19 @@ bool noteTap(int x, int y, bool longPress) {
   return true;
 }
 
-bool noteSwipe(int y0) {   // the next notice
-  if (!curNote() || !noteRect().hit(W / 2, y0)) return false;
+bool noteSwipe(int y0) {   // the next notice; the last one swiped away is dismissed
+  Note *n = curNote();
+  if (!n || !noteRect().hit(W / 2, y0)) return false;
+  if (liveNotes() <= 1) return noteTap(W / 2, y0, false);
   noteIdx++; noteSince = now;
   return true;
+}
+
+// a touch that starts on the card is the card's, wherever the finger goes: a little below it too (fingers are wide)
+bool noteHit(int x, int y) {
+  if (!curNote()) return false;
+  Rect r = noteRect(); r.h += 12;
+  return r.hit(x, y);
 }
 
 void noteRelease() { pressedBtn = -1; }

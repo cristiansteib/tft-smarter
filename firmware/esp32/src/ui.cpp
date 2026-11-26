@@ -181,6 +181,13 @@ static void pollTouch() {
   noteRelease();
   if (longSent) return;
   int dx = x1 - x0, dy = y1 - y0;
+  // on a notice: a sideways swipe shows the next one, anything else dismisses it (a resistive panel jitters as the
+  // finger lifts, so a tap there must not fall between a tap and a swipe, nor scroll the screen under it)
+  if (noteHit(x0, y0)) {
+    if (abs(dx) > 60 && abs(dx) > abs(dy)) noteSwipe(y0);
+    else noteTap(x0, y0, false);
+    return;
+  }
   if (abs(dy) > 40 && abs(dy) > abs(dx) && maxScroll() > 0) {   // scroll a tall screen
     if (screenOf(screen).paged)                                  // a page at a time
       scrollTo = constrain(roundf(scrollTo / PAGE_H) + (dy < 0 ? 1 : -1), 0, contentH(screen) / PAGE_H - 1) * PAGE_H;

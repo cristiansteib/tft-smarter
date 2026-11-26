@@ -35,8 +35,8 @@ Docker → Docker, Claude → Claude, a process list → processes...). Screens 
 - Any **pages** pushed with `tft-notify page`.
 
 Notices slide in over any screen: an icon (some animated), the body, a progress bar, a sparkline, fields and up to
-three buttons. Tap a button to answer (`tft-notify --wait` prints the label), tap the card to dismiss it, swipe it to
-see the next one, hold it to dismiss them all. Hold the top bar to calibrate the touch panel; tap its right side for
+three buttons. Tap a button to answer (`tft-notify --wait` prints the label), touch the card anywhere to dismiss it (a tap,
+a sloppy one or a flick), swipe it sideways to see the next one (the last one swiped goes), hold it to dismiss them all. Hold the top bar to calibrate the touch panel; tap its right side for
 the frame counter.
 
 ## Run it

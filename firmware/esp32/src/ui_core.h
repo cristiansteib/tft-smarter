@@ -96,6 +96,7 @@ void noteAnimate();
 bool noteShowing();
 bool noteTap(int x, int y, bool longPress);   // true: it was on the notice
 bool noteSwipe(int y0);
+bool noteHit(int x, int y);                    // a touch starting here is the notice's
 void noteRelease();                     // the finger lifted
 void drawNote(Spr &s, int ox, int oy, const Rect &tile, void *);
 void noteSync();                        // just painted in full
