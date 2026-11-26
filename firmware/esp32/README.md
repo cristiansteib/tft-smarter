@@ -88,6 +88,14 @@ usage (else the daemon account's). The stage shows everybody's agents, "c:" nami
 some. A notice slides in when an agent asks you something (gone once answered) and when one finishes a turn of 20 s
 or more.
 
+**Agents' hooks.** `tft-notify agents-install` (mise runs it after every install and update) finds the coding agents
+installed (Claude Code, Codex, opencode) and gives each the tft-notify skill and hooks: entries in
+`~/.claude/settings.json`, a marked block in `~/.codex/config.toml`, a plugin in `~/.config/opencode/plugins`. The
+hooks run `tft-notify hook TOOL`, which tells the screen at once when an agent starts working, waits for a permission
+or an answer, goes idle or ends, from any account, with or without a feeder or herdr (a quick call that prints
+nothing and never fails the agent). Everything else in those files stays as it was; `--remove` takes them out again.
+Codex asks once to trust new hooks.
+
 `tft-notify` works as before and reaches every running screen; `TFT_DAEMON=tft-esp tft-notify ...` targets one.
 ESP32 extras: `-i ICON`, `--chart 1,2,3`, `-B Label` (buttons), and pages:
 

@@ -108,9 +108,10 @@ func init() {
 			Flags: []opt{{Name: "all", Type: "bool", Help: "remove every page"}, jsonOpt}, run: cmdUnpage},
 		{Name: "pages", Usage: "tft-notify pages", Summary: "ESP32: the pushed pages", Flags: []opt{jsonOpt}, run: cmdPages},
 		{Name: "levels", Usage: "tft-notify levels", Summary: "the levels with their colours and default times", Flags: []opt{jsonOpt}, run: cmdLevels},
-		{Name: "agents-install", Usage: "tft-notify agents-install [--dir DIR]... [--print] [--remove]",
-			Summary: "install the tft-notify skill for coding agents (~/.claude/skills, and ~/.agents/skills when ~/.agents exists)",
+		{Name: "agents-install", Usage: "tft-notify agents-install [--dir DIR]... [--print] [--remove] [--no-hooks]",
+			Summary: "for every coding agent installed (Claude Code, Codex, opencode): the tft-notify skill, and hooks that show what each agent does on the screen",
 			Flags: []opt{
+				{Name: "no-hooks", Type: "bool", Help: "only the skill"},
 				{Name: "dir", Type: "string", Repeat: true, Arg: "DIR", Help: "skills directory to install into instead of the defaults"},
 				{Name: "print", Type: "bool", Help: "print the skill instead of installing it"},
 				{Name: "remove", Type: "bool", Help: "uninstall it"},
@@ -669,6 +670,9 @@ func helpJSON() string {
 func main() { os.Exit(run(os.Args[1:])) }
 
 func run(argv []string) int {
+	if len(argv) > 0 && argv[0] == "hook" { // an agent's hook: quick, silent, never failing (hook.go)
+		return runHook(argv[1:])
+	}
 	if len(argv) > 0 && argv[0] == "__complete" { // what the shell completion scripts ask
 		for _, c := range complete(argv[1:]) {
 			fmt.Fprintln(stdout, c)

@@ -20,6 +20,8 @@ pulse, ... see `--help-json`), `--chart 1,2,3` sparkline, `-B Label` buttons (up
 is printed, so you can ask a yes/no question. `tft-notify page ID --gauge "Coverage=81 %" --kv k=v --show` keeps a small
 dashboard on screen (`unpage ID` removes it).
 
+- Hooks already show the screen when you work, finish, or wait on a permission prompt or a question: don't send
+  notices for those. Use it for what only you know (results, a decision you need, a long job's outcome).
 - One notice per event, title under ~40 chars, ASCII. Not for routine progress.
 - With `action`, still ask in the chat: the screen only gets their attention.
 

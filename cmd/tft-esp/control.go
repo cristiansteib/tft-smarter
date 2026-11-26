@@ -25,7 +25,7 @@ type ctlResp struct {
 }
 
 // sharedCmds is what other users of the machine may do: show, read, answer and dismiss notices and pages.
-var sharedCmds = map[string]bool{"feed": true, "notify": true, "notices": true, "notice": true, "dismiss": true, "version": true,
+var sharedCmds = map[string]bool{"feed": true, "agent": true, "notify": true, "notices": true, "notice": true, "dismiss": true, "version": true,
 	"page": true, "unpage": true, "pages": true, "wait": true}
 
 // espSockets are this daemon's control sockets: its own, and the one shared with the machine's other users.
@@ -74,6 +74,14 @@ func serve(l net.Listener, only map[string]bool) {
 				}
 				if only != nil && !only[r.Cmd] {
 					enc.Encode(ctlResp{Error: "not allowed from another user: " + strconv.Quote(r.Cmd)})
+					continue
+				}
+				if r.Cmd == "agent" { // an agent's hook: whose it is comes from the socket
+					if err := takeAgent(uid, r.Agent, time.Now()); err != nil {
+						enc.Encode(ctlResp{Error: err.Error()})
+					} else {
+						enc.Encode(ctlResp{OK: true})
+					}
 					continue
 				}
 				if r.Cmd == "feed" { // another account's context: whose it is comes from the socket
@@ -174,7 +182,7 @@ func handle(r espRequest) ctlResp {
 		}
 		return ctlResp{OK: true, Data: d}
 	case "state":
-		return ctlResp{OK: true, Data: map[string]any{"board": boardNow(), "agent": version.Get()}}
+		return ctlResp{OK: true, Data: map[string]any{"board": boardNow(), "agent": version.Get(), "hooked": hookedNow()}}
 	case "version":
 		return ctlResp{OK: true, Data: map[string]any{"daemon": "tft-esp", "monitor": version.Get(), "version": version.Get(), "protocol": boardProto, "api": version.API}}
 	}

@@ -135,6 +135,19 @@ func gatherCtx() machineCtx {
 		m.users = append(m.users, f.ctx)
 	}
 	feeds.Unlock()
+	// what the agents' hooks say, joined to their user's (a user with hooks and no feeder shows too)
+	now := time.Now()
+	for _, uid := range hookUIDs() {
+		name := sysstat.UserName(uid)
+		i := 0
+		for i < len(m.users) && m.users[i].User != name {
+			i++
+		}
+		if i == len(m.users) {
+			m.users = append(m.users, sysstat.UserContext{User: name})
+		}
+		joinHooked(&m.users[i], hookedFor(uid, now))
+	}
 	sort.SliceStable(m.users[1:], func(i, j int) bool { return m.users[1+i].User < m.users[1+j].User })
 	return m
 }

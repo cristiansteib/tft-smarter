@@ -334,14 +334,25 @@ var errUnknownCmd = errors.New("unknown cmd")
 
 // Request is one control-socket command.
 type Request struct {
-	Cmd     string   `json:"cmd"` // notify | notices | notice | dismiss | version | update | page | unpage | pages | wait
-	Message *Message `json:"message,omitempty"`
-	ID      string   `json:"id,omitempty"`
-	All     bool     `json:"all,omitempty"`
-	By      string   `json:"by,omitempty"`
-	Path    string   `json:"path,omitempty"`    // flash: a firmware .hex (default: the monitor's own release)
-	Screen  *Page    `json:"screen,omitempty"`  // page: the page to show (tft-esp; not "page", which tft-monitor uses for its own)
-	Timeout int      `json:"timeout,omitempty"` // wait: seconds (default 300)
+	Cmd     string       `json:"cmd"` // notify | notices | notice | dismiss | version | update | page | unpage | pages | wait
+	Message *Message     `json:"message,omitempty"`
+	ID      string       `json:"id,omitempty"`
+	All     bool         `json:"all,omitempty"`
+	By      string       `json:"by,omitempty"`
+	Path    string       `json:"path,omitempty"`    // flash: a firmware .hex (default: the monitor's own release)
+	Screen  *Page        `json:"screen,omitempty"`  // page: the page to show (tft-esp; not "page", which tft-monitor uses for its own)
+	Timeout int          `json:"timeout,omitempty"` // wait: seconds (default 300)
+	Agent   *AgentReport `json:"agent,omitempty"`   // agent: what a coding agent's hook says it is doing (tft-esp)
+}
+
+// AgentReport is one event from a coding agent's hook (tft-notify hook): what the agent is doing now.
+type AgentReport struct {
+	Tool    string `json:"tool"`            // claude-code, codex, opencode...
+	Session string `json:"session"`         // the agent's session id
+	Cwd     string `json:"cwd,omitempty"`   // where it works
+	State   string `json:"state"`           // busy, waiting (for the user), idle, or end (the session closed)
+	Pid     int    `json:"pid,omitempty"`   // the agent's process: gone with it, and matched with herdr's terminals
+	Event   string `json:"event,omitempty"` // the hook's own event name, for the record
 }
 
 // Answer is what `wait` returns: the button tapped on a notice, or why there was none.
