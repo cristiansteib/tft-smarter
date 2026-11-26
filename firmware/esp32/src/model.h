@@ -28,13 +28,17 @@ struct Metrics {
 
 struct Named { char name[16]; float v; };
 
+enum : uint8_t { AG_IDLE, AG_BUSY, AG_SHELL, AG_WAIT };   // what a Claude Code session is doing
+
 struct Slow {
   bool docker, claude;
   uint8_t dUp, dTotal, dBad;
   Named dTop[8]; uint8_t ndTop;        // the biggest containers, MB
   char dBadList[5][24]; uint8_t ndBad;  // the unhealthy ones
   char date[24];                        // "Thu 26 Nov 2026"
-  struct { char id[10], name[20]; bool busy; } agents[8]; uint8_t nagents;   // live Claude Code sessions
+  // live Claude Code sessions: st is AG_IDLE (its turn ended), AG_BUSY (a turn runs), AG_SHELL (a background command
+  // runs), AG_WAIT (it asks the user something); secs, how long it has been so
+  struct { char id[10], name[20]; uint8_t st; uint16_t secs; } agents[8]; uint8_t nagents;
   struct { char city[20], cc[3]; int32_t off; } zones[4]; uint8_t nzones;   // the Clock's world page (off: s ahead of local)
   int8_t ctx, s5h, wk; int16_t reset; bool busy;
   Named top[MAX_TOP]; uint8_t ntop;

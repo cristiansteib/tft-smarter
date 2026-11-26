@@ -36,8 +36,9 @@ type session struct {
 	Pid       int    `json:"pid"`
 	SessionID string `json:"sessionId"`
 	Cwd       string `json:"cwd"`
-	Status    string `json:"status"`
+	Status    string `json:"status"` // busy, shell (a background command runs after the turn), waiting (for the user), idle
 	UpdatedAt int64  `json:"updatedAt"`
+	StatusAt  int64  `json:"statusUpdatedAt"`
 }
 
 // newestSession picks the most recently active live Claude Code session.
@@ -171,9 +172,11 @@ func ClaudeStats() Claude {
 
 // Agent is one live Claude Code session on this machine.
 type Agent struct {
-	ID      string // the session id: stable while it runs (the screen gives each one its own colour from it)
-	Project string // the base name of its working directory
-	Busy    bool
+	ID      string    // the session id: stable while it runs (the screen gives each one its own colour from it)
+	Project string    // the base name of its working directory
+	Busy    bool      // working: a turn runs (busy), or a background command it started (shell)
+	State   string    // what Claude Code says: busy, shell, waiting (a permission prompt or a question for the user), idle
+	Since   time.Time // when it entered that state
 	Updated time.Time
 }
 
@@ -195,7 +198,18 @@ func ClaudeAgents() []Agent {
 		if err := syscall.Kill(s.Pid, 0); err != nil && err != syscall.EPERM {
 			continue
 		}
-		out = append(out, Agent{ID: s.SessionID, Project: filepath.Base(s.Cwd), Busy: s.Status == "busy", Updated: time.UnixMilli(s.UpdatedAt)})
+		a := Agent{ID: s.SessionID, Project: filepath.Base(s.Cwd), State: s.Status, Updated: time.UnixMilli(s.UpdatedAt)}
+		switch a.State {
+		case "busy", "shell", "waiting", "idle":
+		default: // an older Claude Code, or a state it learnt since
+			a.State = "idle"
+		}
+		a.Busy = a.State == "busy" || a.State == "shell"
+		a.Since = a.Updated
+		if s.StatusAt > 0 {
+			a.Since = time.UnixMilli(s.StatusAt)
+		}
+		out = append(out, a)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

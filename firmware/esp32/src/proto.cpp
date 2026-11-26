@@ -106,7 +106,8 @@ static void readSlow(JsonDocument &doc) {
   for (JsonObjectConst e : doc["agents"].as<JsonArrayConst>()) {
     if (s.nagents >= 8) break;
     copyStr(s.agents[s.nagents].id, sizeof s.agents[0].id, e["id"]); copyStr(s.agents[s.nagents].name, sizeof s.agents[0].name, e["n"]);
-    s.agents[s.nagents].busy = e["b"] | false;
+    s.agents[s.nagents].st = e["st"] | ((e["b"] | false) ? (int)AG_BUSY : (int)AG_IDLE);   // "b": an older tft-esp
+    s.agents[s.nagents].secs = e["for"] | 0;
     s.nagents++;
   }
   s.lat = doc["lat"] | -1;

@@ -19,11 +19,14 @@ Docker → Docker, Claude → Claude, a process list → processes...). Screens 
 - **Memory**, **GPU** (load, VRAM, power, heat, last minute), **Network** (rates, traffic, ping), **Disks** (every
   filesystem, load averages, uptime), **Docker** (running, unhealthy by name, the biggest containers).
 - **Claude**: context, 5-hour and weekly usage in Claude's colours (the rings sweep in), when the window resets, and a
-  stage with the Claude Code mascot in a mood from the usage: asleep when nothing runs, happy with room to spare,
-  focused at work, worried near a limit, angry when it burns the 5-hour budget faster than the window passes (the
-  pace, shown under it) or juggles three sessions or more. It breathes, blinks, glances around, hops, sweats or
-  steams; tap it to see each mood. Beside it, a little one for every Claude Code session running on the PC, each in
-  its own colour, walking and typing while busy, asleep when idle, with its project's name.
+  stage with the Claude Code mascot in a mood from the sessions and the usage: a hand up when a session waits for you
+  (a permission prompt or a question: amber, coral after a minute), awake between turns ("your turn") and asleep after
+  3 minutes with nothing running, angry when it burns the 5-hour budget faster than the window passes (the pace, shown
+  under it) or juggles three sessions or more, worried near a limit, happy with room to spare, focused otherwise. It
+  breathes, blinks, glances around, hops, sweats or steams; tap it to see each mood. Beside it, a little one for every
+  Claude Code session running on the PC, each in its own colour and with its project's name: walking and typing while a
+  turn runs, typing slowly while a background command runs, waving under a "!" while it waits for you (hopping after a
+  minute), standing between turns, asleep after 3 minutes.
 - **Clock**: three pages, swipe up / down: digital (seconds round a ring), analog (sweeping hands), and world time:
   this machine's zone and Argentina's by default, each with its flag (`tft-esp -zones local,America/Argentina/Buenos_Aires`,
   up to four).

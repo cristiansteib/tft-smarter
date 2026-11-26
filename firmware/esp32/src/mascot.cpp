@@ -33,6 +33,10 @@ static void eye(const Pen &p, int side, float look, Mood mood, bool blink, uint1
     default: break;
   }
   if (blink) { p.box(x - 0.2f, y + 1.2f, 1.4f, 0.34f, c); return; }
+  if (mood == Mood::Waiting) {                 // looking up at its raised hand
+    p.box(x + 0.25f, y - 0.3f, 1, 1.6f, c);
+    return;
+  }
   if (mood == Mood::Worried) {                 // lower, with brows rising to the middle
     p.box(x, y + 0.6f, 1, 1.4f, c);
     p.box(x + (side ? 0.5f : -0.3f), y - 0.15f, 0.8f, 0.3f, c);
@@ -59,6 +63,9 @@ static void mouth(const Pen &p, Mood mood, uint16_t c, uint32_t t) {
       break;
     case Mood::Angry:                           // gritted: a line that trembles
       p.box(m - 1.2f + ((t / 60) % 2) * 0.1f, y + 0.3f, 2.4f, 0.35f, c);
+      break;
+    case Mood::Waiting:                         // a small "o": asking
+      p.box(m - 0.4f, y + 0.1f, 0.8f, 0.8f, c);
       break;
     case Mood::Sleepy:                          // a small breath
       if (wave(t, 2600) > 0.3f) p.box(m - 0.25f, y + 0.2f, 0.5f, 0.5f, c);
@@ -91,6 +98,13 @@ void mascot(Spr &s, int ox, int oy, int cx, int feet, int u, uint16_t color, Moo
     case Mood::Focused:
       dy = wave(t, 900) > 0.6f ? 1 : 0;
       walk = true;
+      break;
+    case Mood::Idle:                            // standing, awake, breathing
+      dy = wave(t, 2400) > 0.5f ? 1 : 0;
+      break;
+    case Mood::Waiting:                         // a hand up, waving: over here
+      armR = wave(t, 420) > 0 ? -1.2f : -0.4f;   // above its head
+      dy = wave(t, 1200) > 0.6f ? 1 : 0;
       break;
     case Mood::Worried:
       dy = (int)lroundf(wave(t, 1800) * 0.5f + 0.5f);
@@ -125,7 +139,7 @@ void mascot(Spr &s, int ox, int oy, int cx, int feet, int u, uint16_t color, Moo
   bool blink = bl < 120 || (seed % 3 == 0 && bl > 260 && bl < 360);
   float g = wave(t + seed * 53, 5300) + 0.4f * wave(t, 2300);
   float look = g > 0.7f ? 0.34f : g < -0.7f ? -0.34f : 0;
-  if (mood == Mood::Angry) look = 0;
+  if (mood == Mood::Angry || mood == Mood::Waiting) look = 0;
   uint16_t ec = col::BG;
   for (int side = 0; side < 2; side++) eye(p, side, look, mood, blink, ec);
   if (u >= 4) mouth(p, mood, ec, (uint32_t)t);

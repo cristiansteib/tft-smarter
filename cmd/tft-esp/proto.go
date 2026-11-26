@@ -74,10 +74,19 @@ type slowMsg struct {
 
 // agentMsg is one live Claude Code session: the board draws a little Claude for each.
 type agentMsg struct {
-	ID   string `json:"id"` // the start of the session id: what the board picks its colour from
-	Name string `json:"n"`  // the project
-	Busy bool   `json:"b"`
+	ID   string `json:"id"`  // the start of the session id: what the board picks its colour from
+	Name string `json:"n"`   // the project
+	Busy bool   `json:"b"`   // working (busy or shell)
+	St   int    `json:"st"`  // agentIdle, agentBusy, agentShell, agentWaiting
+	For  int    `json:"for"` // seconds in that state
 }
+
+const (
+	agentIdle    = iota // its turn ended: the user's move
+	agentBusy           // a turn runs
+	agentShell          // a background command it started still runs
+	agentWaiting        // it asks the user something: a permission prompt or a question
+)
 
 // noteMsg is a notice as the board needs it: the accent resolved, the time left instead of a date.
 type noteMsg struct {

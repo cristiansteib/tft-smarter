@@ -44,7 +44,9 @@ func slowData() slowMsg {
 		if len(s.Agents) == 8 {
 			break
 		}
-		s.Agents = append(s.Agents, agentMsg{ID: a.ID[:min(len(a.ID), 8)], Name: clip(a.Project, 18), Busy: a.Busy})
+		st := map[string]int{"busy": agentBusy, "shell": agentShell, "waiting": agentWaiting}[a.State]
+		secs := min(max(0, int(time.Since(a.Since).Seconds())), 65535)
+		s.Agents = append(s.Agents, agentMsg{ID: a.ID[:min(len(a.ID), 8)], Name: clip(a.Project, 18), Busy: a.Busy, St: st, For: secs})
 	}
 	return s
 }
