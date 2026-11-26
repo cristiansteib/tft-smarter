@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cristiansteib/tft-smarter/internal/notify"
+	"github.com/cristiansteib/tft-smarter/internal/sysstat"
 	"github.com/cristiansteib/tft-smarter/internal/version"
 )
 
@@ -24,7 +25,7 @@ type ctlResp struct {
 }
 
 // sharedCmds is what other users of the machine may do: show, read, answer and dismiss notices and pages.
-var sharedCmds = map[string]bool{"notify": true, "notices": true, "notice": true, "dismiss": true, "version": true,
+var sharedCmds = map[string]bool{"feed": true, "notify": true, "notices": true, "notice": true, "dismiss": true, "version": true,
 	"page": true, "unpage": true, "pages": true, "wait": true}
 
 // espSockets are this daemon's control sockets: its own, and the one shared with the machine's other users.
@@ -61,6 +62,7 @@ func serve(l net.Listener, only map[string]bool) {
 		}
 		go func(c net.Conn) {
 			defer c.Close()
+			uid := peerUID(c)
 			sc := bufio.NewScanner(c)
 			sc.Buffer(make([]byte, 256<<10), 256<<10)
 			enc := json.NewEncoder(c)
@@ -74,6 +76,14 @@ func serve(l net.Listener, only map[string]bool) {
 					enc.Encode(ctlResp{Error: "not allowed from another user: " + strconv.Quote(r.Cmd)})
 					continue
 				}
+				if r.Cmd == "feed" { // another account's context: whose it is comes from the socket
+					if err := takeFeed(uid, r.Feed); err != nil {
+						enc.Encode(ctlResp{Error: err.Error()})
+					} else {
+						enc.Encode(ctlResp{OK: true})
+					}
+					continue
+				}
 				enc.Encode(handle(r))
 			}
 		}(c)
@@ -83,7 +93,8 @@ func serve(l net.Listener, only map[string]bool) {
 // espRequest is the control socket's request: the shared contract, plus what only tft-esp does.
 type espRequest struct {
 	notify.Request
-	Video *videoOpts `json:"video,omitempty"`
+	Video *videoOpts           `json:"video,omitempty"`
+	Feed  *sysstat.UserContext `json:"feed,omitempty"` // feed: what another account knows (tft-esp feed)
 }
 
 func handle(r espRequest) ctlResp {

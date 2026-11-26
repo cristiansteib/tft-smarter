@@ -47,7 +47,7 @@ answers each packet with `vack` once it is drawn; the PC keeps two in flight, so
 
 `s`: `docker` {`up`, `total`, `bad`, `top` [[container, MB]], `badList` [names]} · `claude` {`ctx`, `s5h`, `wk` %,
 `reset` min, `busy`} · `top` [[name, % of one core]] · `mem` [[name, MB]] (ten each) · `disks` [[name, %]] ·
-`lat` ms (-1 = failed) · `date` "Thu 26 Nov 2026" · `agents` [{`id`, `n` project, `b` working, `st` 0 idle / 1 busy (a turn runs) / 2 shell (a background command runs) / 3 waiting (for the user: a permission prompt or a question), `for` seconds in that state}] (live Claude Code
+`lat` ms (-1 = failed) · `date` "Thu 26 Nov 2026" · `agents` [{`id`, `n` project, `b` working, `st` 0 idle / 1 busy (a turn runs) / 2 shell (a background command runs) / 3 waiting (for the user: a permission prompt or a question), `for` seconds in that state}] (every account's coding agents: Claude Code sessions and herdr's, a "c:" prefix naming the user when several have some) · `user` who sits at the machine (live Claude Code
 sessions) · `zones` [{`city`, `cc` country code, `off` seconds ahead of local time}].
 
 A notice: `id` · `lvl` (info, success, warn, error, action) · `title` · `body` · `src` · `act` · `prog` 0..100 ·

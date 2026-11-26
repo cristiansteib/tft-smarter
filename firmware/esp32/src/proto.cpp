@@ -95,6 +95,7 @@ static void readSlow(JsonDocument &doc) {
   s.ndBad = 0;
   for (JsonVariantConst e : dk["badList"].as<JsonArrayConst>()) { if (s.ndBad < 5) copyStr(s.dBadList[s.ndBad++], sizeof s.dBadList[0], e); }
   copyStr(s.date, sizeof s.date, doc["date"]);
+  copyStr(s.user, sizeof s.user, doc["user"]);
   s.nzones = 0;
   for (JsonObjectConst e : doc["zones"].as<JsonArrayConst>()) {
     if (s.nzones >= 4) break;

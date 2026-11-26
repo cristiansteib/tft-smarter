@@ -46,6 +46,7 @@ pio run -t upload                 # flash over USB (from this folder; stop tft-e
 tft-esp                           # finds the board over WiFi (tft-esp.local), else on USB
 tft-esp -port tcp://192.168.0.40  # or name it: an address, or /dev/ttyUSB0
 tft-esp install                   # as a systemd user service, like tft-monitor
+tft-esp feed install              # in each other account: its agents and Claude usage, to the screen
 tft-esp status                    # link, firmware, frame rate, free memory
 tft-esp screen gpu                # show a screen: home cores processes memory gpu network disks docker claude
                                   # clock settings, or a page id; clock/2 = the Clock's world page
@@ -71,6 +72,21 @@ whole and the rate holds. Playback keeps real time, skipping frames the board ha
 show as squares. A URL is fetched with yt-dlp into `~/.cache/tft-esp/video` (when the installed yt-dlp is too old for
 YouTube, the latest is run through `uvx`). While a video plays, the dashboard pauses and lends its two drawing tiles
 as frame buffers, and the metrics wait; it all comes back 1.5 s after the last frame.
+
+**Every account on the machine.** tft-esp runs in one account and reads that account's Claude Code sessions, its Claude
+usage and its [herdr](https://herdr.dev) terminals (herdr-core: any agent it recognises, Claude Code, Codex..., with its
+workspace and title; a Claude Code session herdr runs is matched to its session file by pid, so it shows once). The
+other accounts send theirs with a feeder, a user service in each of them:
+
+```sh
+tft-esp feed install     # in every other account (tft-esp feed runs it in the foreground)
+```
+
+The daemon learns who is calling from the shared socket itself (`@tft-esp`, SO_PEERCRED), not from what the feed says.
+The header shows who sits at the machine (logind's active session on seat0) and the Claude rings show that user's
+usage (else the daemon account's). The stage shows everybody's agents, "c:" naming the user when several accounts have
+some. A notice slides in when an agent asks you something (gone once answered) and when one finishes a turn of 20 s
+or more.
 
 `tft-notify` works as before and reaches every running screen; `TFT_DAEMON=tft-esp tft-notify ...` targets one.
 ESP32 extras: `-i ICON`, `--chart 1,2,3`, `-B Label` (buttons), and pages:

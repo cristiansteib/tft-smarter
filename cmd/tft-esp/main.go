@@ -32,6 +32,9 @@ var (
 // unit is this daemon as a systemd user service (install / uninstall).
 var unit = service.Unit{Name: "tft-esp.service", Description: "ESP32 TFT PC status screen (tft-esp)"}
 
+// feedUnit is the feeder as a systemd user service, in each other account of the machine (feed install).
+var feedUnit = service.Unit{Name: "tft-esp-feed.service", Description: "Sends this account's coding agents and Claude usage to the ESP32 screen (tft-esp feed)"}
+
 func main() {
 	port := flag.String("port", "auto", "the board: auto (tft-esp.local over WiFi, else a USB ESP32), tcp://host[:7777], host[:port] or a serial device")
 	zones := flag.String("zones", zoneList, "the Clock screen's world page: up to 4 time zones, \"local\" is this machine's")
@@ -56,6 +59,22 @@ func main() {
 	case "uninstall":
 		if err := unit.Uninstall(); err != nil {
 			log.Fatal(err)
+		}
+		return
+	case "feed": // tft-esp feed [install|uninstall]: this account's context, to the daemon another account runs
+		switch flag.Arg(0) {
+		case "install":
+			if err := feedUnit.Install("feed"); err != nil {
+				log.Fatal(err)
+			}
+		case "uninstall":
+			if err := feedUnit.Uninstall(); err != nil {
+				log.Fatal(err)
+			}
+		case "":
+			feedLoop()
+		default:
+			log.Fatal("usage: tft-esp feed [install|uninstall]")
 		}
 		return
 	case "version":
@@ -96,12 +115,13 @@ func main() {
 		return
 	case "":
 	default:
-		log.Fatalf("unknown command %q (use: install, uninstall, status, screen, bright, touch, shot, version)", cmd)
+		log.Fatalf("unknown command %q (use: install, uninstall, feed, status, screen, bright, touch, shot, video, version)", cmd)
 	}
 
 	slowC, gpuR = sysstat.StartCollectors(), sysstat.StartGPU()
 	startBright, zoneList = *bright, *zones
 	listen(*shared)
+	go watchCtx()
 	for {
 		w, how, err := open(*port)
 		if err == nil {

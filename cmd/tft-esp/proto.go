@@ -69,7 +69,8 @@ type slowMsg struct {
 	Lat    int        `json:"lat"`
 	Date   string     `json:"date"` // "Thu 26 Nov 2026"
 	Agents []agentMsg `json:"agents"`
-	Zones  []zoneMsg  `json:"zones"` // the Clock screen's world page
+	User   string     `json:"user,omitempty"` // who sits at the machine (several accounts may be logged in)
+	Zones  []zoneMsg  `json:"zones"`          // the Clock screen's world page
 }
 
 // agentMsg is one live Claude Code session: the board draws a little Claude for each.

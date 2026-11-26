@@ -26,9 +26,11 @@ func slowData() slowMsg {
 			s.Docker.Top = append(s.Docker.Top, [2]any{c.Name, int(c.V / 1e6)})
 		}
 	}
-	if c := sysstat.ClaudeStats(); c.Ctx >= 0 || c.S5h >= 0 {
+	m := latestCtx()
+	if c := m.claude(); c != nil && (c.Ctx >= 0 || c.S5h >= 0) {
 		s.Claude = &claudeMsg{c.Ctx, c.S5h, c.Wk, c.S5hResetMin, c.Busy}
 	}
+	s.User = m.active
 	for _, p := range top.CPU[:min(len(top.CPU), 10)] { // the Processes screen lists ten of each
 		s.Top = append(s.Top, [2]any{p.Name, f1(p.V)})
 	}
@@ -39,15 +41,8 @@ func slowData() slowMsg {
 		s.Disks = append(s.Disks, [2]any{x.Name, x.Pct})
 	}
 	s.Zones = zonesAt(zoneList, time.Now())
-	s.Agents = []agentMsg{}
-	for _, a := range sysstat.ClaudeAgents() {
-		if len(s.Agents) == 8 {
-			break
-		}
-		st := map[string]int{"busy": agentBusy, "shell": agentShell, "waiting": agentWaiting}[a.State]
-		secs := min(max(0, int(time.Since(a.Since).Seconds())), 65535)
-		s.Agents = append(s.Agents, agentMsg{ID: a.ID[:min(len(a.ID), 8)], Name: clip(a.Project, 18), Busy: a.Busy, St: st, For: secs})
-	}
+	now := time.Now()
+	s.Agents = m.agentList(now)
 	return s
 }
 

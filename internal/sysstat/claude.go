@@ -178,6 +178,7 @@ type Agent struct {
 	State   string    // what Claude Code says: busy, shell, waiting (a permission prompt or a question for the user), idle
 	Since   time.Time // when it entered that state
 	Updated time.Time
+	Pid     int
 }
 
 // ClaudeAgents lists the live Claude Code sessions (their process still runs), in the order of their ids, so each
@@ -198,7 +199,7 @@ func ClaudeAgents() []Agent {
 		if err := syscall.Kill(s.Pid, 0); err != nil && err != syscall.EPERM {
 			continue
 		}
-		a := Agent{ID: s.SessionID, Project: filepath.Base(s.Cwd), State: s.Status, Updated: time.UnixMilli(s.UpdatedAt)}
+		a := Agent{ID: s.SessionID, Project: filepath.Base(s.Cwd), State: s.Status, Updated: time.UnixMilli(s.UpdatedAt), Pid: s.Pid}
 		switch a.State {
 		case "busy", "shell", "waiting", "idle":
 		default: // an older Claude Code, or a state it learnt since

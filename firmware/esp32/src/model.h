@@ -36,6 +36,7 @@ struct Slow {
   Named dTop[8]; uint8_t ndTop;        // the biggest containers, MB
   char dBadList[5][24]; uint8_t ndBad;  // the unhealthy ones
   char date[24];                        // "Thu 26 Nov 2026"
+  char user[12];                        // who sits at the machine ("" unknown)
   // live Claude Code sessions: st is AG_IDLE (its turn ended), AG_BUSY (a turn runs), AG_SHELL (a background command
   // runs), AG_WAIT (it asks the user something); secs, how long it has been so
   struct { char id[10], name[20]; uint8_t st; uint16_t secs; } agents[8]; uint8_t nagents;

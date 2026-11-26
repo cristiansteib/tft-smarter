@@ -42,6 +42,11 @@ void drawHeader(Spr &s, int ox, int oy, const Rect &tile, void *) {
   if (cfg.fps) {
     snprintf(b, sizeof b, "%u fps %u%%", fps, busyShown);
     text(s, ox, oy, lx - 20, 16, b, &fonts::Font2, col::AMBER, middle_right);
+  } else if (S.user[0] && linkLive()) {          // who sits at the machine: a little head and shoulders, and the name
+    int ux = lx - 20 - textW(s, S.user, &fonts::Font2);
+    s.fillSmoothCircle(ux - 9 + ox, 12 + oy, 3, col::DIM);
+    s.fillSmoothRoundRect(ux - 14 + ox, 17 + oy, 10, 6, 3, col::DIM);
+    text(s, ox, oy, lx - 20, 16, S.user, &fonts::Font2, col::DIM, middle_right);
   }
 }
 
@@ -51,6 +56,7 @@ uint32_t headerSig() {
   if (trFrom >= 0) h = mixHash(h, now / 16);
   if (!linkLive()) h = mixHash(h, now / 120);   // the pulsing icon and dot
   if (cfg.fps) h = mixHash(h, fps * 1000 + busyShown);
+  h = mixHash(h, strHash(S.user));
   if (screen == SC_CLAUDE && S.busy) h = mixHash(h, now / 50);
   if (screen >= SC_BUILTIN) h = mixHash(h, strHash(page.title));
   return h;
