@@ -27,6 +27,10 @@ Docker → Docker, Claude → Claude, a process list → processes...). Screens 
   Claude Code session running on the PC, each in its own colour and with its project's name: walking and typing while a
   turn runs, typing slowly while a background command runs, waving under a "!" while it waits for you (hopping after a
   minute), standing between turns, asleep after 3 minutes.
+- **Agents**: every coding agent on the machine (Claude Code, Codex, opencode, Devin..., from their hooks, Claude
+  Code's session files and herdr, in every account), those that need you first: its little mascot, its workspace, what
+  kind it is, what it is doing (its terminal's title), its state (needs you, working, background, your turn, asleep)
+  and for how long, under a count of each.
 - **Clock**: three pages, swipe up / down: digital (seconds round a ring), analog (sweeping hands), and world time:
   this machine's zone and Argentina's by default, each with its flag (`tft-esp -zones local,America/Argentina/Buenos_Aires`,
   up to four).
@@ -48,7 +52,7 @@ tft-esp -port tcp://192.168.0.40  # or name it: an address, or /dev/ttyUSB0
 tft-esp install                   # as a systemd user service, like tft-monitor
 tft-esp feed install              # in each other account: its agents and Claude usage, to the screen
 tft-esp status                    # link, firmware, frame rate, free memory
-tft-esp screen gpu                # show a screen: home cores processes memory gpu network disks docker claude
+tft-esp screen gpu                # show a screen: home cores processes memory gpu network disks docker claude agents
                                   # clock settings, or a page id; clock/2 = the Clock's world page
 tft-esp bright 40                 # 10..100 %, kept on the board (-bright N sets it at every connection)
 tft-esp shot shot.png             # a pixel-exact screenshot, over USB or WiFi
@@ -89,8 +93,8 @@ some. A notice slides in when an agent asks you something (gone once answered) a
 or more.
 
 **Agents' hooks.** `tft-notify agents-install` (mise runs it after every install and update) finds the coding agents
-installed (Claude Code, Codex, opencode) and gives each the tft-notify skill and hooks: entries in
-`~/.claude/settings.json`, a marked block in `~/.codex/config.toml`, a plugin in `~/.config/opencode/plugins`. The
+installed (Claude Code, Codex, opencode, Devin) and gives each the tft-notify skill and hooks: entries in
+`~/.claude/settings.json`, a marked block in `~/.codex/config.toml`, a plugin in `~/.config/opencode/plugins`, hooks in `~/.config/devin/config.json`. The
 hooks run `tft-notify hook TOOL`, which tells the screen at once when an agent starts working, waits for a permission
 or an answer, goes idle or ends, from any account, with or without a feeder or herdr (a quick call that prints
 nothing and never fails the agent). Everything else in those files stays as it was; `--remove` takes them out again.

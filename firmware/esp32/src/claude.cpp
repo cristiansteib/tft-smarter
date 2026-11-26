@@ -66,8 +66,28 @@ static Mood moodNow(char *why, size_t n) {
   return Mood::Focused;
 }
 
+// one session as the screens draw it: its colour (from its id), its mood, and whether it has waited long
+uint16_t agentColor(int i) {
+  uint32_t seed = 0;
+  for (const char *p = S.agents[i].id; *p; p++) seed = seed * 31 + *p;
+  return AGENT_C[seed % 8];
+}
+uint32_t agentSeed(int i) {
+  uint32_t seed = 0;
+  for (const char *p = S.agents[i].id; *p; p++) seed = seed * 31 + *p;
+  return seed;
+}
+Mood agentMood(int i) {
+  const auto &a = S.agents[i];
+  return a.st == AG_BUSY || a.st == AG_SHELL ? Mood::Focused
+       : a.st == AG_WAIT                    ? Mood::Waiting
+       : a.secs < AWAKE_S                   ? Mood::Idle
+                                            : Mood::Sleepy;
+}
+bool agentUrgent(int i) { return S.agents[i].st == AG_WAIT && S.agents[i].secs >= WAIT_LONG_S; }
+
 // a "!" over a head that waits for the user: amber, then coral and flashing once it has waited long
-static void bang(Spr &s, int ox, int oy, int x, int y, bool big, bool urgent) {
+void bang(Spr &s, int ox, int oy, int x, int y, bool big, bool urgent) {
   bool on = !urgent || (now / 300) % 2;
   uint16_t c = urgent ? (on ? col::CORAL : mix(col::CORAL, col::CARD, 0.5f)) : col::AMBER;
   int bob = (int)(wave((float)now, 900) * (big ? 2 : 1));

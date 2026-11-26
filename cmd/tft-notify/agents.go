@@ -29,6 +29,7 @@ var agentTools = []agentTool{
 	{"claude", "claude", ".claude", claudeHooks},
 	{"codex", "codex", ".codex", codexHooks},
 	{"opencode", "opencode", ".config/opencode", opencodeHooks},
+	{"devin", "devin", ".config/devin", devinHooks},
 }
 
 // installed: its command is on the PATH, or its config directory exists (installed some other way).
@@ -92,10 +93,15 @@ func cmdAgentsInstall(a *args) error {
 			shared = true
 		}
 		for _, t := range tools {
-			shared = shared || t.Name != "claude"
+			shared = shared || t.Name == "codex" || t.Name == "opencode"
 		}
 		if shared {
 			dirs = append(dirs, filepath.Join(home, ".agents", "skills"))
+		}
+		for _, t := range tools {
+			if t.Name == "devin" { // Devin reads its own directory
+				dirs = append(dirs, filepath.Join(home, ".config", "devin", "skills"))
+			}
 		}
 	}
 	var skills []string
@@ -157,7 +163,7 @@ func cmdAgentsInstall(a *args) error {
 
 // hasOurHooks: tft-notify's hooks are in this tool's config already (refresh rewrites only those).
 func hasOurHooks(home string, t agentTool) bool {
-	for _, f := range []string{".claude/settings.json", ".codex/config.toml", ".config/opencode/plugins/tft-notify.js"} {
+	for _, f := range []string{".claude/settings.json", ".codex/config.toml", ".config/opencode/plugins/tft-notify.js", ".config/devin/config.json"} {
 		if !strings.HasPrefix(f, t.Conf+"/") {
 			continue
 		}
@@ -177,7 +183,20 @@ var claudeEvents = []struct{ event, matcher string }{
 }
 
 func claudeHooks(home, cmd string, remove bool) (string, error) {
-	f := filepath.Join(home, ".claude", "settings.json")
+	return jsonHooks(filepath.Join(home, ".claude", "settings.json"), claudeEvents, cmd+" hook claude", remove)
+}
+
+// Devin: Claude-style hooks in ~/.config/devin/config.json, with fewer events.
+var devinEvents = []struct{ event, matcher string }{
+	{"SessionStart", ""}, {"UserPromptSubmit", ""}, {"PermissionRequest", ""}, {"PostToolUse", ""}, {"Stop", ""}, {"SessionEnd", ""},
+}
+
+func devinHooks(home, cmd string, remove bool) (string, error) {
+	return jsonHooks(filepath.Join(home, ".config", "devin", "config.json"), devinEvents, cmd+" hook devin", remove)
+}
+
+// jsonHooks puts the hook command on events in a Claude-style settings file ("hooks": {EVENT: [{matcher, hooks}]}).
+func jsonHooks(f string, events []struct{ event, matcher string }, command string, remove bool) (string, error) {
 	b, err := os.ReadFile(f)
 	if errors.Is(err, os.ErrNotExist) {
 		b, err = []byte("{}"), nil
@@ -235,12 +254,12 @@ func claudeHooks(home, cmd string, remove bool) (string, error) {
 		}
 	}
 	if !remove {
-		for _, e := range claudeEvents {
+		for _, e := range events {
 			var groups []json.RawMessage
 			if raw, ok := hooks.get(e.event); ok {
 				json.Unmarshal(raw, &groups)
 			}
-			g := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": cmd + " hook claude", "timeout": 5}}}
+			g := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": 5}}}
 			if e.matcher != "" {
 				g["matcher"] = e.matcher
 			}

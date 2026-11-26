@@ -59,7 +59,7 @@ func hookState(e hookEvent) string {
 }
 
 // hookKinds names each tool as the screen does (Claude Code's sessions are also read from its files: same key).
-var hookKinds = map[string]string{"claude": "claude-code", "claude-code": "claude-code", "codex": "codex", "opencode": "opencode"}
+var hookKinds = map[string]string{"claude": "claude-code", "claude-code": "claude-code", "codex": "codex", "opencode": "opencode", "devin": "devin"}
 
 func runHook(argv []string) int {
 	defer func() { recover() }() // whatever happens, the agent goes on

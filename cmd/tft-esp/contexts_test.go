@@ -107,3 +107,9 @@ func TestPeerUIDOnAnAbstractSocket(t *testing.T) {
 		t.Fatalf("peer uid %d, want %d", uid, os.Getuid())
 	}
 }
+
+func TestASCIIForTheBoard(t *testing.T) {
+	if got := ascii("Diseña organizador — ¿Qué? 日本"); got != "Disena organizador - ?Que? ??" {
+		t.Errorf("got %q", got)
+	}
+}

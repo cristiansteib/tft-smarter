@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -75,11 +76,13 @@ type slowMsg struct {
 
 // agentMsg is one live Claude Code session: the board draws a little Claude for each.
 type agentMsg struct {
-	ID   string `json:"id"`  // the start of the session id: what the board picks its colour from
-	Name string `json:"n"`   // the project
-	Busy bool   `json:"b"`   // working (busy or shell)
-	St   int    `json:"st"`  // agentIdle, agentBusy, agentShell, agentWaiting
-	For  int    `json:"for"` // seconds in that state
+	ID   string `json:"id"`           // the start of the session id: what the board picks its colour from
+	Name string `json:"n"`            // the project
+	Busy bool   `json:"b"`            // working (busy or shell)
+	St   int    `json:"st"`           // agentIdle, agentBusy, agentShell, agentWaiting
+	For  int    `json:"for"`          // seconds in that state
+	Kind string `json:"k,omitempty"`  // claude-code, codex, opencode, devin...
+	Ti   string `json:"ti,omitempty"` // what it is doing (its terminal's title)
 }
 
 const (
@@ -253,3 +256,37 @@ func line(v any) []byte {
 	b, _ := json.Marshal(v)
 	return append(b, '\n')
 }
+
+// ascii makes text the board's fonts can draw (they hold ASCII only): accented letters lose their accents, other
+// characters become '?'.
+func ascii(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r < 0x80:
+			b.WriteRune(r)
+		case foldMap[r] != "":
+			b.WriteString(foldMap[r])
+		case r == ' ' || r == ' ':
+			b.WriteByte(' ')
+		default:
+			b.WriteByte('?')
+		}
+	}
+	return b.String()
+}
+
+var foldMap = func() map[rune]string {
+	m := map[rune]string{'ß': "ss", 'Æ': "AE", 'æ': "ae", 'Ø': "O", 'ø': "o", '–': "-", '—': "-", '‘': "'", '’': "'",
+		'“': `"`, '”': `"`, '…': "...", '·': "-", '•': "*"}
+	for _, g := range []struct{ to, from string }{
+		{"A", "ÀÁÂÃÄÅ"}, {"a", "àáâãäå"}, {"C", "Ç"}, {"c", "ç"}, {"E", "ÈÉÊË"}, {"e", "èéêë"}, {"I", "ÌÍÎÏ"},
+		{"i", "ìíîï"}, {"N", "Ñ"}, {"n", "ñ"}, {"O", "ÒÓÔÕÖ"}, {"o", "òóôõö"}, {"U", "ÙÚÛÜ"}, {"u", "ùúûü"},
+		{"Y", "Ý"}, {"y", "ýÿ"},
+	} {
+		for _, r := range g.from {
+			m[r] = g.to
+		}
+	}
+	return m
+}()

@@ -23,7 +23,7 @@ extern uint32_t now;                    // ms
 extern float dt;                        // s since the last frame
 bool linkLive();
 
-enum { SC_HOME, SC_CORES, SC_PROCS, SC_MEM, SC_GPU, SC_NET, SC_DISK, SC_DOCKER, SC_CLAUDE, SC_CLOCK, SC_SETTINGS, SC_BUILTIN };
+enum { SC_HOME, SC_CORES, SC_PROCS, SC_MEM, SC_GPU, SC_NET, SC_DISK, SC_DOCKER, SC_CLAUDE, SC_AGENTS, SC_CLOCK, SC_SETTINGS, SC_BUILTIN };
 extern int screen, nscreens;            // custom pages come after the built-in screens
 extern int trFrom;                      // a slide between two screens: from (-1 = none), since trT0
 extern uint32_t trT0;
@@ -54,7 +54,7 @@ struct Screen {
   bool paged;                           // scrolls a page at a time, with dots instead of a scroll bar
 };
 extern const Screen homeScreen, coresScreen, procsScreen, memScreen, gpuScreen, netScreen, diskScreen, dockerScreen,
-    claudeScreen, clockScreen, settingsScreen, pageScreen;
+    claudeScreen, agentsScreen, clockScreen, settingsScreen, pageScreen;
 const Screen &screenOf(int sc);         // pageScreen for the custom pages
 
 // ---- shared by several screens ----

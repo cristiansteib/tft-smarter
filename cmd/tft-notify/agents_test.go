@@ -34,7 +34,7 @@ func TestAgentsInstallHooksEveryTool(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", t.TempDir()) // no agent on the PATH: found by their config directories
-	for _, d := range []string{".claude", ".codex", ".config/opencode"} {
+	for _, d := range []string{".claude", ".codex", ".config/opencode", ".config/devin"} {
 		os.MkdirAll(filepath.Join(home, d), 0o755)
 	}
 	cs, cc := filepath.Join(home, ".claude/settings.json"), filepath.Join(home, ".codex/config.toml")
@@ -72,6 +72,13 @@ func TestAgentsInstallHooksEveryTool(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(home, f)); err != nil {
 			t.Errorf("no skill at %s", f)
 		}
+	}
+	dv, _ := os.ReadFile(filepath.Join(home, ".config/devin/config.json"))
+	if strings.Count(string(dv), "hook devin") != len(devinEvents) {
+		t.Errorf("devin config:\n%s", dv)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config/devin/skills/tft-notify/SKILL.md")); err != nil {
+		t.Error("no Devin skill")
 	}
 	install() // again: nothing doubles
 	s2, _ := os.ReadFile(cs)

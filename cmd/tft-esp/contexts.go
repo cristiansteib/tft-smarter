@@ -205,8 +205,9 @@ func (m machineCtx) agentList(now time.Time) []agentMsg {
 			id = id[i+1:]
 		}
 		out = append(out, agentMsg{
-			ID: clip(a.User+id, 8), Name: clip(name, 18), Busy: st == agentBusy || st == agentShell, St: st,
-			For: min(max(0, int(now.Sub(a.Since).Seconds())), 65535),
+			ID: clip(a.User+id, 8), Name: clip(ascii(name), 18), Busy: st == agentBusy || st == agentShell, St: st,
+			For:  min(max(0, int(now.Sub(a.Since).Seconds())), 65535),
+			Kind: clip(a.Kind, 11), Ti: clip(ascii(a.Title), 31),
 		})
 	}
 	return out
