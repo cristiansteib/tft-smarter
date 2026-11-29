@@ -30,6 +30,7 @@ extern uint32_t trT0;
 constexpr uint32_t TR_MS = 280;
 extern uint16_t fps;
 extern uint32_t busyShown;
+extern bool pinned;                     // nothing moves the screen by itself (tap the title in the header)
 extern bool fullRepaint;                // the next frame repaints everything (after a calibration, at start)
 void goTo(int sc, int dir);
 void repaint(const Rect &r);            // paint r now (from a screen's paintParts, the notice)
@@ -73,13 +74,13 @@ void netScaleStep();
 uint32_t netSig(int w);
 
 // settings.cpp: how the screen behaves, kept in flash
-struct Cfg { uint8_t idle, rotate, chart, fps; };
+struct Cfg { uint8_t idle, rotate, chart, fps, follow; };   // follow: show Local AI after it writes a while
 extern Cfg cfg;
 void cfgLoad();
 void saveCfg();
 uint32_t chartMs();                     // the time the charts span
 const char *chartLabel();
-uint32_t idleMs(), rotateMs();
+uint32_t idleMs(), rotateMs(), followMs();   // followMs: 0 = never
 
 // pages.cpp
 void layoutPage();

@@ -18,6 +18,12 @@ void drawHeader(Spr &s, int ox, int oy, const Rect &tile, void *) {
   bool cl = !strcmp(ic, "claude");
   icon(s, ox, oy, 52, 16, 8, ic, cl ? col::CLAUDE : col::CYAN, cl && S.busy ? now : 0);
   text(s, ox, oy, 66, 16, title, &fonts::FreeSansBold9pt7b, col::TEXT, middle_left);
+  if (pinned && linkLive()) {                    // a push pin: nothing moves this screen by itself
+    int px = 66 + textW(s, title, &fonts::FreeSansBold9pt7b) + 12;
+    s.drawWideLine(px + ox, 16 + oy, px - 5 + ox, 23 + oy, 1.2f, col::AMBER);
+    s.fillSmoothRoundRect(px - 3 + ox, 13 + oy, 9, 4, 2, col::AMBER);
+    s.fillSmoothCircle(px + 3 + ox, 10 + oy, 4, col::AMBER);
+  }
   // page dots, the current one a sliding pill
   if (linkLive()) {
     int n = nscreens, gap = n > 14 ? 8 : 11, x0 = 250 - (n - 1) * gap / 2;
@@ -56,7 +62,7 @@ uint32_t headerSig() {
   if (trFrom >= 0) h = mixHash(h, now / 16);
   if (!linkLive()) h = mixHash(h, now / 120);   // the pulsing icon and dot
   if (cfg.fps) h = mixHash(h, fps * 1000 + busyShown);
-  h = mixHash(h, strHash(S.user));
+  h = mixHash(h, strHash(S.user)); h = mixHash(h, pinned);
   if (screen == SC_CLAUDE && S.busy) h = mixHash(h, now / 50);
   if (screen >= SC_BUILTIN) h = mixHash(h, strHash(page.title));
   return h;

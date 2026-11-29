@@ -97,6 +97,15 @@ func main() {
 			log.Fatal(err)
 		}
 		return
+	case "pin": // tft-esp pin [on|off]: nothing moves the board's screen by itself (toggles without an argument)
+		arg := flag.Arg(0)
+		if arg != "" && arg != "on" && arg != "off" {
+			log.Fatal("usage: tft-esp pin [on|off]")
+		}
+		if err := notify.CallDaemon("tft-esp", notify.Request{Cmd: "screen", ID: "!pin" + arg}, nil, 3*time.Second); err != nil {
+			log.Fatal(err)
+		}
+		return
 	case "screen", "bright":
 		if flag.NArg() < 1 {
 			log.Fatalf("usage: tft-esp %s %s", cmd, map[string]string{"screen": "home|cores|memory|gpu|ai|network|disks|docker|claude|agents|clock|settings|PAGE-ID", "bright": "10-100"}[cmd])
@@ -115,7 +124,7 @@ func main() {
 		return
 	case "":
 	default:
-		log.Fatalf("unknown command %q (use: install, uninstall, feed, status, screen, bright, touch, shot, video, version)", cmd)
+		log.Fatalf("unknown command %q (use: install, uninstall, feed, status, screen, pin, bright, touch, shot, video, version)", cmd)
 	}
 
 	slowC, gpuR, aiR = sysstat.StartCollectors(), sysstat.StartGPU(), sysstat.StartAI()

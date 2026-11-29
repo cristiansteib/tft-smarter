@@ -5,23 +5,27 @@
 #define FW_VERSION "dev"
 #endif
 
-Cfg cfg = {0, 0, 1, 0};
-static const uint16_t IDLE_S[] = {0, 30, 60, 300}, ROT_S[] = {0, 10, 20, 60}, CHART_S[] = {30, 60};
-static const char *IDLE_T[] = {"off", "30 s", "1 min", "5 min"}, *ROT_T[] = {"off", "10 s", "20 s", "1 min"}, *CHART_T[] = {"30 s", "60 s"};
+static const Cfg DEFAULTS = {0, 0, 1, 0, 2};
+Cfg cfg = DEFAULTS;
+static const uint16_t IDLE_S[] = {0, 30, 60, 300}, ROT_S[] = {0, 10, 20, 60}, CHART_S[] = {30, 60}, FOLLOW_S[] = {0, 5, 10, 30};
+static const char *IDLE_T[] = {"off", "30 s", "1 min", "5 min"}, *ROT_T[] = {"off", "10 s", "20 s", "1 min"}, *CHART_T[] = {"30 s", "60 s"},
+                  *FOLLOW_T[] = {"off", "after 5 s", "after 10 s", "after 30 s"};
 static Preferences uiPrefs;
 
 void cfgLoad() {
   uiPrefs.begin("ui", false);
-  if (uiPrefs.getBytesLength("cfg") == sizeof cfg) uiPrefs.getBytes("cfg", &cfg, sizeof cfg);
-  if (cfg.idle > 3 || cfg.rotate > 3 || cfg.chart > 1) cfg = {0, 0, 1, 0};
+  size_t n = uiPrefs.getBytesLength("cfg");     // an older firmware saved fewer fields: the new ones keep their defaults
+  if (n && n <= sizeof cfg) uiPrefs.getBytes("cfg", &cfg, n);
+  if (cfg.idle > 3 || cfg.rotate > 3 || cfg.chart > 1 || cfg.follow > 3) cfg = DEFAULTS;
 }
 void saveCfg() { uiPrefs.putBytes("cfg", &cfg, sizeof cfg); }
 uint32_t chartMs() { return CHART_S[cfg.chart] * 1000u; }
 const char *chartLabel() { return CHART_T[cfg.chart]; }
 uint32_t idleMs() { return IDLE_S[cfg.idle] * 1000u; }
 uint32_t rotateMs() { return ROT_S[cfg.rotate] * 1000u; }
+uint32_t followMs() { return FOLLOW_S[cfg.follow] * 1000u; }
 
-static const int SROW = 52, SROWS = 6, SINFO = 36 + SROWS * SROW + 6;
+static const int SROW = 52, SROWS = 7, SINFO = 36 + SROWS * SROW + 6;
 
 static void settingRow(Spr &s, int x, int oy, int i, const char *label, const char *value) {
   int y = 36 + i * SROW;
@@ -75,7 +79,8 @@ static void draw(Spr &s, int ox, int oy, const Rect &tile, int dx) {
       case 2: settingRow(s, x, oy, i, "Cycle screens when idle", ROT_T[cfg.rotate]); break;
       case 3: settingRow(s, x, oy, i, "Charts show the last", CHART_T[cfg.chart]); break;
       case 4: settingRow(s, x, oy, i, "Frame counter", cfg.fps ? "on" : "off"); break;
-      case 5: settingRow(s, x, oy, i, "Touch panel", "calibrate"); break;
+      case 5: settingRow(s, x, oy, i, "Local AI writing: show it", FOLLOW_T[cfg.follow]); break;
+      case 6: settingRow(s, x, oy, i, "Touch panel", "calibrate"); break;
     }
   }
   Rect info = {8, (int16_t)SINFO, 464, (int16_t)(34 + 5 * 22)};
@@ -83,7 +88,7 @@ static void draw(Spr &s, int ox, int oy, const Rect &tile, int dx) {
 }
 
 static void regions(Regions &out) {
-  out.add(CONTENT, mixHash(mixHash(gfxBright(), cfg.idle * 64 + cfg.rotate * 8 + cfg.chart * 2 + cfg.fps), mixHash(fps * 100 + busyShown, linkRssi())));
+  out.add(CONTENT, mixHash(mixHash(gfxBright(), cfg.follow * 512 + cfg.idle * 64 + cfg.rotate * 8 + cfg.chart * 2 + cfg.fps), mixHash(fps * 100 + busyShown, linkRssi())));
 }
 
 static int height() { return SINFO - HDR + 34 + 5 * 22 + 12; }
@@ -102,7 +107,8 @@ static void tap(int x, int cy) {
     case 2: cfg.rotate = (cfg.rotate + 1) % 4; break;
     case 3: cfg.chart = (cfg.chart + 1) % 2; break;
     case 4: cfg.fps = !cfg.fps; break;
-    case 5: touchCalibrate(); fullRepaint = true; break;
+    case 5: cfg.follow = (cfg.follow + 1) % 4; break;
+    case 6: touchCalibrate(); fullRepaint = true; break;
   }
   saveCfg();
 }

@@ -40,13 +40,21 @@ Docker → Docker, Claude → Claude, a process list → processes...). Screens 
   this machine's zone and Argentina's by default, each with its flag (`tft-esp -zones local,America/Argentina/Buenos_Aires`,
   up to four).
 - **Settings**: brightness, back to the Overview when idle, cycling the screens when idle, how long the charts span
-  (30 s / 60 s), the frame counter, touch calibration, and what the board knows about itself. Kept on the board.
+  (30 s / 60 s), the frame counter, when to show Local AI while it works (off, after 5 / 10 / 30 s), touch calibration, and what the board knows about itself. Kept on the board.
 - Any **pages** pushed with `tft-notify page`.
 
 Notices slide in over any screen: an icon (some animated), the body, a progress bar, a sparkline, fields and up to
 three buttons. Tap a button to answer (`tft-notify --wait` prints the label), touch the card anywhere to dismiss it (a tap,
 a sloppy one or a flick), swipe it sideways to see the next one (the last one swiped goes), hold it to dismiss them all. Hold the top bar to calibrate the touch panel; tap its right side for
 the frame counter.
+
+**The screen moves by itself** in a few cases: a local model reading a prompt or writing for 10 s in a row brings Local
+AI (once per burst of work; the screen it left comes back 20 s after the work ends, unless you touched the screen in
+between), and the Settings can send it back to the Overview, or cycle the screens, when idle. **Pin** stops all of it:
+tap the screen's title in the top bar (a pin shows by it) or run `tft-esp pin [on|off]`; tap again to unpin.
+
+Every minute the whole panel is painted again, a band of 32 rows a frame, so a stray line a partial paint left behind is
+repaired without a visible refresh.
 
 ## Run it
 
@@ -57,6 +65,7 @@ tft-esp -port tcp://192.168.0.40  # or name it: an address, or /dev/ttyUSB0
 tft-esp install                   # as a systemd user service, like tft-monitor
 tft-esp feed install              # in each other account: its agents and Claude usage, to the screen
 tft-esp status                    # link, firmware, frame rate, free memory
+tft-esp pin                       # pin the screen on show (or unpin it): nothing moves it by itself; pin on|off
 tft-esp screen gpu                # show a screen: home cores processes memory gpu ai network disks docker claude agents
                                   # clock settings, or a page id; clock/2 = the Clock's world page
 tft-esp bright 40                 # 10..100 %, kept on the board (-bright N sets it at every connection)

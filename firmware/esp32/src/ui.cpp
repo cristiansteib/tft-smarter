@@ -34,6 +34,7 @@ uint16_t fps; uint32_t busyShown;
 static uint16_t fpsCount, loops; static uint32_t fpsT, busyMs, worst;
 
 bool fullRepaint = true;
+bool pinned;
 bool linkLive() { return hasM && now - linkAt < 5000; }
 
 // ============================================================================================================
@@ -83,6 +84,12 @@ static bool painted;
 void repaint(const Rect &r) { paint(r, col::BG, layers, ctxs, 3); painted = true; }
 
 static uint32_t lastHdr, lastWait;
+// Every minute the whole panel is painted again, a band a frame (each frame costs a band more, not a whole frame):
+// whatever a partial paint left wrong (a glitch on the bus, a stray line) is repaired, and painting the same pixels
+// again shows nothing.
+static const int SWEEP_BAND = 32;
+static const uint32_t SWEEP_EVERY = 60000;
+static uint32_t sweepAt; static int sweepY = -1;
 static uint32_t regS[12]; static int regN, regScreen = -2;
 
 static void paintAll() {
@@ -91,6 +98,7 @@ static void paintAll() {
   if (fullRepaint) {
     repaint({0, 0, W, H});
     fullRepaint = false;
+    sweepAt = now; sweepY = -1;
     lastHdr = headerSig(); noteSync();
     regScreen = -2;
   }
@@ -118,6 +126,12 @@ static void paintAll() {
     memcpy(regS, rg.sig, sizeof regS); regN = rg.n; regScreen = screen;
   }
   noteRepaint();
+  if (sweepY < 0 && now - sweepAt >= SWEEP_EVERY) sweepY = 0;
+  if (sweepY >= 0 && trFrom < 0) {               // a slide repaints the content anyway: the sweep waits for it
+    repaint({0, (int16_t)sweepY, W, (int16_t)min(SWEEP_BAND, H - sweepY)});
+    sweepY += SWEEP_BAND;
+    if (sweepY >= H) { sweepY = -1; sweepAt = now; }
+  }
   if (painted) { fpsCount++; busyMs += millis() - t0; }
 }
 
@@ -137,6 +151,7 @@ static void onTap(int x, int y, bool longPress) {
   if (y < HDR) {
     if (longPress) { touchCalibrate(); fullRepaint = true; }
     else if (x < 40) goTo(SC_HOME, -1);           // the home button
+    else if (x < 220) pinned = !pinned;           // the title: pin this screen (nothing moves it by itself) or not
     else if (x > W - 140) { cfg.fps = !cfg.fps; saveCfg(); }
     return;
   }
@@ -241,6 +256,34 @@ static void animate() {   // every screen's springs move whichever is on: a scre
   noteAnimate();
 }
 
+// ============================================================================================================
+// the local AI comes on screen while it works
+// ============================================================================================================
+
+// A local model reading a prompt or writing for followMs() in a row brings the Local AI screen; once it has been quiet
+// for a while, the screen it left comes back (unless the user touched the screen since). Once per burst of work: a
+// user who leaves it while it works is not pulled back. Never while pinned, or a notice is up.
+static uint32_t aiRunT0, aiLastT, aiMovedAt;     // since when it works without a break; when it last worked
+static int aiBack = -1;                           // the screen it came from (-1: it did not move us)
+static bool aiBurst, aiHadSay;                    // a burst of work is on; it moved us already (or found us there)
+static const uint32_t AI_QUIET = 20000;           // quiet this long, the burst is over
+
+static void followAI() {
+  bool working = linkLive() && S.ai && (S.aiPh == 1 || S.aiPh == 2);   // the PC holds the phase between log lines
+  if (working) { if (!aiRunT0) aiRunT0 = now; aiLastT = now; aiBurst = true; }
+  else aiRunT0 = 0;
+  if (aiBurst && !working && now - aiLastT > AI_QUIET) {   // over: back where it was
+    if (aiBack >= 0 && screen == SC_AI && !pinned && lastTouch < aiMovedAt && trFrom < 0) goTo(aiBack, aiBack > screen ? 1 : -1);
+    aiBurst = aiHadSay = false; aiBack = -1;
+  }
+  if (!aiRunT0 || aiHadSay || pinned || !followMs() || trFrom >= 0 || noteShowing()) return;
+  if (screen == SC_AI) { aiHadSay = true; return; }
+  if (now - aiRunT0 < followMs() || now - lastTouch < 5000) return;   // not while a finger is on the screen
+  aiHadSay = true; aiBack = screen; aiMovedAt = now;
+  goTo(SC_AI, SC_AI > screen ? 1 : -1);
+}
+static bool aiHolds() { return aiBack >= 0 && aiBurst && screen == SC_AI; }   // idle rotation must not take it away
+
 void uiBegin() {
   chartsBegin();
   cfgLoad();
@@ -264,13 +307,18 @@ void uiFrame() {
     int to = -1, pg = 0;                 // "name" or "name/N": N pages down (the Clock's analog and world pages)
     char *slash = strchr(gotoWanted, '/');
     if (slash) { *slash = 0; pg = atoi(slash + 1); }
+    if (!strncmp(gotoWanted, "!pin", 4)) {         // tft-esp pin [on|off]: !pin, !pinon, !pinoff
+      pinned = !strcmp(gotoWanted + 4, "on") ? true : !strcmp(gotoWanted + 4, "off") ? false : !pinned;
+      gotoWanted[0] = 0;
+    }
     for (int i = 0; i < SC_BUILTIN; i++) if (!strcmp(gotoWanted, SCREENS[i]->name)) to = i;
     for (int i = 0; i < npages && to < 0; i++) if (!strcmp(gotoWanted, pageIds[i])) to = SC_BUILTIN + i;
     gotoWanted[0] = 0;
     if (to >= 0) goTo(to, to > screen ? 1 : -1);
     if (to >= 0 && pg > 0) scrollTo = fminf(pg * PAGE_H, maxScroll());
   }
-  if (linkLive() && trFrom < 0 && !noteShowing()) {
+  followAI();
+  if (linkLive() && trFrom < 0 && !noteShowing() && !pinned && !aiHolds()) {
     uint32_t idle = now - lastTouch;
     if (cfg.rotate && idle > rotateMs() && now - lastRotate > rotateMs()) {
       lastRotate = now;
