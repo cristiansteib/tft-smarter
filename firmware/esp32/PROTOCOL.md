@@ -48,7 +48,13 @@ answers each packet with `vack` once it is drawn; the PC keeps two in flight, so
 `s`: `docker` {`up`, `total`, `bad`, `top` [[container, MB]], `badList` [names]} · `claude` {`ctx`, `s5h`, `wk` %,
 `reset` min, `busy`} · `top` [[name, % of one core]] · `mem` [[name, MB]] (ten each) · `disks` [[name, %]] ·
 `lat` ms (-1 = failed) · `date` "Thu 26 Nov 2026" · `agents` [{`id`, `n` project, `b` working, `st` 0 idle / 1 busy (a turn runs) / 2 shell (a background command runs) / 3 waiting (for the user: a permission prompt or a question), `for` seconds in that state, `k` kind (claude-code, codex, opencode, devin...), `ti` what it is doing (ASCII)}] (every account's coding agents: Claude Code sessions and herdr's, a "c:" prefix naming the user when several have some) · `user` who sits at the machine (live Claude Code
-sessions) · `zones` [{`city`, `cc` country code, `off` seconds ahead of local time}].
+sessions) · `zones` [{`city`, `cc` country code, `off` seconds ahead of local time}] · `ai` (only when an Ollama
+server answers) {`srv` [{`v` version, `at` "host :11434" or its container, `n` models installed, `gb` their size}],
+`run` [{`n` model, `p` parameters, `q` quantization, `gb` size in memory, `vgb` the part in VRAM, `ctx` context, `exp`
+s until it unloads (-1 never), `s` its server}], `ph` 0 idle / 1 reading a prompt / 2 writing / 3 loading a model,
+`tps` tokens/s written, `pps` prompt tokens/s, `prog` % of the prompt read, `gen` tokens written so far, `last` /
+`lastn` the last answer's tokens/s and tokens, `req` requests in the last 10 min, `cpu` the runners' CPU %, `vu` / `vt`
+the GPU's memory used / total MB}.
 
 A notice: `id` · `lvl` (info, success, warn, error, action) · `title` · `body` · `src` · `act` · `prog` 0..100 ·
 `fields` [[label, value]] · `color` "#RRGGBB" · `icon` · `chart` [numbers] · `btn` [labels] · `ttl` s (0 = stays) · `age` s.

@@ -53,10 +53,10 @@ func TestScanProcsFindsItself(t *testing.T) {
 }
 
 func TestParseGPU(t *testing.T) {
-	if g := ParseGPU("17, 50, 2601, 12288, 25.04, 170.00\n"); g != (GPU{17, 50, 21, 25, 170}) {
+	if g := ParseGPU("17, 50, 2601, 12288, 25.04, 170.00\n"); g != (GPU{17, 50, 21, 25, 170, 2601, 12288}) {
 		t.Errorf("parsed %+v", g)
 	}
-	if g := ParseGPU("3, 41, 100, 8192, [N/A], [N/A]"); g != (GPU{3, 41, 1, 0, 0}) {
+	if g := ParseGPU("3, 41, 100, 8192, [N/A], [N/A]"); g != (GPU{3, 41, 1, 0, 0, 100, 8192}) {
 		t.Errorf("missing power: %+v", g)
 	}
 	for _, bad := range []string{"", "No devices were found", "1, 2, 3", "1, 2, 3, 0, 5, 6"} {
@@ -68,7 +68,7 @@ func TestParseGPU(t *testing.T) {
 	if r.Get() != (GPU{}) {
 		t.Error("an empty reader returned data")
 	}
-	r.last, r.at = GPU{1, 2, 3, 4, 5}, time.Now()
+	r.last, r.at = GPU{1, 2, 3, 4, 5, 6, 7}, time.Now()
 	if r.Get() != r.last {
 		t.Error("a fresh sample was not returned")
 	}

@@ -43,7 +43,36 @@ func slowData() slowMsg {
 	s.Zones = zonesAt(zoneList, time.Now())
 	now := time.Now()
 	s.Agents = m.agentList(now)
+	s.AI = aiData(aiR.Get(), gpuR.Get(), now)
 	return s
+}
+
+func aiData(ai sysstat.LocalAI, g sysstat.GPU, now time.Time) *aiMsg {
+	if len(ai.Servers) == 0 {
+		return nil
+	}
+	gb := func(b int64) f1 { return f1(float64(b) / 1e9) }
+	m := &aiMsg{Srv: []aiSrvMsg{}, Run: []aiRunMsg{}, Ph: map[string]int{sysstat.AIPrompt: aiPrompt, sysstat.AIGen: aiGen, sysstat.AILoad: aiLoad}[ai.Phase],
+		TPS: f1(ai.TPS), PPS: f1(ai.PPS), Prog: ai.Prog, Gen: ai.Gen, Last: f1(ai.Last), LastN: ai.LastToks, Req: ai.Reqs,
+		CPU: int(ai.CPU + 0.5), VU: g.UsedMB, VT: g.TotalMB}
+	for _, s := range ai.Servers[:min(len(ai.Servers), 3)] {
+		at := s.Container
+		if at == "" {
+			at = "host"
+			if _, port, ok := strings.Cut(s.Addr, ":"); ok {
+				at += " :" + port
+			}
+		}
+		m.Srv = append(m.Srv, aiSrvMsg{clip(s.Version, 11), clip(ascii(at), 23), s.Models, gb(s.Disk)})
+	}
+	for _, r := range ai.Loaded[:min(len(ai.Loaded), 3)] {
+		exp := -1
+		if !r.Expires.IsZero() && r.Expires.Year() < 2200 { // "forever" is a date far away
+			exp = max(0, int(r.Expires.Sub(now).Seconds()))
+		}
+		m.Run = append(m.Run, aiRunMsg{clip(ascii(r.Name), 31), clip(r.Params, 7), clip(r.Quant, 9), gb(r.Size), gb(r.VRAM), r.Ctx, exp, r.Server})
+	}
+	return m
 }
 
 func atoi(s string) int {

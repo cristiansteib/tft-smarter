@@ -46,6 +46,11 @@ struct Slow {
   Named mem[MAX_TOP]; uint8_t nmem;
   Named disks[MAX_TOP]; uint8_t ndisks;
   int16_t lat;
+  // the local AI (Ollama): its servers, the models loaded, what runs (ph: 0 idle, 1 reading a prompt, 2 writing)
+  bool ai;
+  struct { char v[12], at[24]; uint8_t n; float gb; } aiSrv[3]; uint8_t naiSrv;
+  struct { char n[32], p[8], q[10]; float gb, vgb; uint32_t ctx; int32_t exp; uint8_t s; } aiRun[3]; uint8_t naiRun;
+  uint8_t aiPh, aiProg; float aiTps, aiPps, aiLast; uint16_t aiGen, aiLastN, aiReq, aiCpu, vu, vt;
 };
 
 struct Pair { char k[20], v[32]; };
@@ -86,6 +91,7 @@ struct Model {
   // the history behind the charts, filled as metrics arrive
   uint8_t hCpu[HIST], hGpu[HIST]; uint32_t hDn[HIST], hUp[HIST]; uint32_t hAt[HIST];
   uint16_t hHead, hLen;
+  uint16_t aiHist[60]; uint8_t aiHLen, aiHHead;   // tokens/s written (tenths), one per slow line: two minutes
   char host[24];
   uint32_t linkAt;   // last line from the PC (millis)
 };

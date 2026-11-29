@@ -36,7 +36,8 @@ static void draw(Spr &s, int ox, int oy, const Rect &tile, int dx) {
     card(s, x, oy, GPUSR);
     int lx = GPUSR.x + 14, w = GPUSR.w - 28;
     text(s, x, oy, lx, GPUSR.y + 18, "VRAM", &fonts::FreeSansBold9pt7b, col::DIM, middle_left);
-    snprintf(b, sizeof b, "%d%%", (int)(sGpuX[0].x + 0.5f));
+    if (S.vt) snprintf(b, sizeof b, "%.1f / %.0f GB  %d%%", S.vu / 1024.0f, S.vt / 1024.0f, (int)(sGpuX[0].x + 0.5f));
+    else snprintf(b, sizeof b, "%d%%", (int)(sGpuX[0].x + 0.5f));
     text(s, x, oy, GPUSR.x + GPUSR.w - 14, GPUSR.y + 18, b, &fonts::FreeSansBold9pt7b, col::TEXT, middle_right);
     hbar(s, x, oy, lx, GPUSR.y + 30, w, 10, sGpuX[0].x / 100, heat(sGpuX[0].x));
     text(s, x, oy, lx, GPUSR.y + 66, "Power", &fonts::FreeSansBold9pt7b, col::DIM, middle_left);
@@ -51,16 +52,16 @@ static void draw(Spr &s, int ox, int oy, const Rect &tile, int dx) {
 static void regions(Regions &out) {
   uint32_t h = mixHash((uint32_t)(sG[2].x * 2), (uint32_t)(sT[2].x * 2));
   h = mixHash(h, (uint32_t)(sGpuX[0].x * 2)); h = mixHash(h, (uint32_t)(sGpuX[1].x));
-  h = mixHash(h, now / 1000);
+  h = mixHash(h, now / 1000); h = mixHash(h, S.vu / 100);
   out.add(GPUR, h); out.add(GPUSR, h); out.add(GPUHR, now / 1000);
 }
 
 static void animate() { sGpuX[0].step(M.vram, dt, 6); sGpuX[1].step(M.gw, dt, 6); }
 
-static const Lead LEADS[] = {{GPUHR, SC_PROCS}};
+static const Lead LEADS[] = {{GPUHR, SC_PROCS}, {GPUSR, SC_AI}};
 
 const Screen gpuScreen = {   // load and heat are the Overview's springs
   .name = "gpu", .title = "GPU", .icon = "rocket",
   .draw = draw, .regions = regions, .animate = animate,
-  .leads = LEADS, .nleads = 1,
+  .leads = LEADS, .nleads = 2,
 };

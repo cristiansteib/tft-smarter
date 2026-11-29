@@ -165,7 +165,7 @@ func Disks() []Disk {
 	return out[:min(len(out), 8)]
 }
 
-type GPU struct{ Util, Temp, VRAM, Watts, Limit int }
+type GPU struct{ Util, Temp, VRAM, Watts, Limit, UsedMB, TotalMB int } // VRAM: % used
 
 // ParseGPU reads one line of nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total,
 // power.draw,enforced.power.limit --format=csv,noheader,nounits.
@@ -181,7 +181,7 @@ func ParseGPU(line string) GPU {
 	if n[3] == 0 {
 		return GPU{}
 	}
-	return GPU{int(n[0]), int(n[1]), int(100*n[2]/n[3] + 0.5), int(n[4] + 0.5), int(n[5] + 0.5)}
+	return GPU{int(n[0]), int(n[1]), int(100*n[2]/n[3] + 0.5), int(n[4] + 0.5), int(n[5] + 0.5), int(n[2]), int(n[3])}
 }
 
 // GPUReader keeps one nvidia-smi running that prints a sample every second (-lms), instead of starting a new one

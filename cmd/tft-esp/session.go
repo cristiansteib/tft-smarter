@@ -66,6 +66,7 @@ var startBright int
 var (
 	slowC *sysstat.Collectors
 	gpuR  *sysstat.GPUReader
+	aiR   *sysstat.AIWatcher
 )
 
 // session runs one connection to the board until it breaks: it streams the metrics, the slower data, the notices and

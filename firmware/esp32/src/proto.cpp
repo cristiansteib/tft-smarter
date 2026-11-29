@@ -113,6 +113,29 @@ static void readSlow(JsonDocument &doc) {
     s.nagents++;
   }
   s.lat = doc["lat"] | -1;
+  JsonVariantConst ai = doc["ai"];
+  s.ai = ai.is<JsonObjectConst>();
+  s.naiSrv = s.naiRun = 0;
+  for (JsonObjectConst e : ai["srv"].as<JsonArrayConst>()) {
+    if (s.naiSrv >= 3) break;
+    auto &v = s.aiSrv[s.naiSrv++];
+    copyStr(v.v, sizeof v.v, e["v"]); copyStr(v.at, sizeof v.at, e["at"]); v.n = e["n"] | 0; v.gb = e["gb"] | 0.0f;
+  }
+  for (JsonObjectConst e : ai["run"].as<JsonArrayConst>()) {
+    if (s.naiRun >= 3) break;
+    auto &r = s.aiRun[s.naiRun++];
+    copyStr(r.n, sizeof r.n, e["n"]); copyStr(r.p, sizeof r.p, e["p"]); copyStr(r.q, sizeof r.q, e["q"]);
+    r.gb = e["gb"] | 0.0f; r.vgb = e["vgb"] | 0.0f; r.ctx = e["ctx"] | 0; r.exp = e["exp"] | -1; r.s = e["s"] | 0;
+  }
+  s.aiPh = ai["ph"] | 0; s.aiProg = ai["prog"] | 0;
+  s.aiTps = ai["tps"] | 0.0f; s.aiPps = ai["pps"] | 0.0f; s.aiLast = ai["last"] | 0.0f;
+  s.aiGen = ai["gen"] | 0; s.aiLastN = ai["lastn"] | 0; s.aiReq = ai["req"] | 0; s.aiCpu = ai["cpu"] | 0;
+  s.vu = ai["vu"] | 0; s.vt = ai["vt"] | 0;
+  if (s.ai) {                                         // the speed history
+    uint8_t i = (model.aiHHead + model.aiHLen) % 60;
+    if (model.aiHLen == 60) model.aiHHead = (model.aiHHead + 1) % 60; else model.aiHLen++;
+    model.aiHist[i] = s.aiPh == 2 ? (uint16_t)constrain(s.aiTps * 10, 0, 65535) : 0;
+  }
   model.hasS = true;
 }
 

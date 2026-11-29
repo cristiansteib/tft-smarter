@@ -20,7 +20,7 @@ char host[24];
 uint32_t now; static uint32_t frameT;
 float dt;
 
-static const Screen *const SCREENS[] = {&homeScreen, &coresScreen, &procsScreen, &memScreen, &gpuScreen, &netScreen,
+static const Screen *const SCREENS[] = {&homeScreen, &coresScreen, &procsScreen, &memScreen, &gpuScreen, &aiScreen, &netScreen,
                                         &diskScreen, &dockerScreen, &claudeScreen, &agentsScreen, &clockScreen, &settingsScreen};
 static_assert(sizeof SCREENS / sizeof *SCREENS == SC_BUILTIN, "one entry per SC_ id, in that order");
 const Screen &screenOf(int sc) { return sc < SC_BUILTIN ? *SCREENS[sc] : pageScreen; }

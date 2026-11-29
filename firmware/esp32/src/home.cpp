@@ -3,8 +3,9 @@
 
 const int GX[3] = {82, 240, 398};
 Rect gaugeRect(int i) { return {(int16_t)(GX[i] - 78), 36, 156, 156}; }
+static const float VR_OUT = 41.5f, VR_IN = 38.5f;   // the GPU's VRAM ring, inside its temperature
 static const Rect NETR = {8, 196, 300, 120}, INFOR = {316, 196, 156, 120};
-Spring sG[3], sT[3];
+Spring sG[3], sT[3], sVram;
 
 static void gauge(Spr &s, int ox, int oy, int i) {
   static const char *L[3] = {"CPU", "RAM", "GPU"};
@@ -15,6 +16,8 @@ static void gauge(Spr &s, int ox, int oy, int i) {
   float iv = sT[i].x;
   if (i == 1) ring(s, ox, oy, cx, cy, 49, 45, iv / 100, col::CARD, col::BG, solidArc, (void *)(uintptr_t)col::VIOLET, false);
   else ring(s, ox, oy, cx, cy, 49, 45, (iv - 20) / 80, col::CARD, col::BG, tempArc, nullptr, false);
+  // GPU: the innermost ring is its memory (VRAM), in the colour the RAM gauge gives swap
+  if (i == 2) ring(s, ox, oy, cx, cy, VR_OUT, VR_IN, sVram.x / 100, col::CARD, col::BG, solidArc, (void *)(uintptr_t)col::VIOLET, false);
   char b[24];
   snprintf(b, sizeof b, "%d", (int)(v + 0.5f));
   int w1 = textW(s, b, &fonts::FreeSansBold18pt7b), w2 = textW(s, "%", &fonts::FreeSansBold9pt7b);
@@ -46,17 +49,19 @@ static Rect arcSpan(int cx, int cy, float rOut, float rIn, float f0, float f1) {
   int x0 = (int)(fminf(xa, xb) - pad), y0 = (int)(fminf(ya, yb) - pad), x1 = (int)(fmaxf(xa, xb) + pad) + 1, y1 = (int)(fmaxf(ya, yb) + pad) + 1;
   return {(int16_t)x0, (int16_t)y0, (int16_t)(x1 - x0), (int16_t)(y1 - y0)};
 }
-static float paintedG[3] = {-1, -1, -1}, paintedT[3]; static uint32_t paintedTxt[3];
+static float paintedG[3] = {-1, -1, -1}, paintedT[3], paintedV; static uint32_t paintedTxt[3];
 
 // the gauges paint themselves in pieces: only the arc that moved, and the middle when its text changes
 static void paintGauges(bool fresh) {
   for (int i = 0; i < 3; i++) {
     float g = sG[i].x / 100, t = i == 1 ? sT[i].x / 100 : (sT[i].x - 20) / 80;
     uint32_t tx = gaugeText(i);
-    if (fresh || paintedG[i] < 0) { repaint(gaugeRect(i)); paintedG[i] = g; paintedT[i] = t; paintedTxt[i] = tx; continue; }
+    if (fresh || paintedG[i] < 0) { repaint(gaugeRect(i)); paintedG[i] = g; paintedT[i] = t; paintedTxt[i] = tx; if (i == 2) paintedV = sVram.x / 100; continue; }
     const float PX = 1.0f / (4.712f * 61);           // one pixel of arc, as a fraction of the outer ring
     if (fabsf(g - paintedG[i]) >= PX) { repaint(arcSpan(GX[i], GY, 68, 55, clamp01(paintedG[i]), clamp01(g))); paintedG[i] = g; }
     if (fabsf(t - paintedT[i]) >= PX * 1.3f) { repaint(arcSpan(GX[i], GY, 49, 45, clamp01(paintedT[i]), clamp01(t))); paintedT[i] = t; }
+    float v = sVram.x / 100;
+    if (i == 2 && fabsf(v - paintedV) >= PX * 1.7f) { repaint(arcSpan(GX[i], GY, VR_OUT, VR_IN, clamp01(paintedV), clamp01(v))); paintedV = v; }
     if (tx != paintedTxt[i]) { repaint({(int16_t)(GX[i] - 44), (int16_t)(GY - 24), 88, 74}); paintedTxt[i] = tx; }
   }
 }
@@ -117,6 +122,7 @@ static void animate() {
   float temps[3] = {(float)M.ct, (float)M.swap, (float)M.gt};
   float vals[3] = {M.cpu, M.ram, (float)M.gpu};
   for (int i = 0; i < 3; i++) { sG[i].step(vals[i], dt, 7); sT[i].step(temps[i], dt, 5); }
+  sVram.step(M.vram, dt, 5);
 }
 
 static void enter(int) { for (auto &g : paintedG) g = -1; }

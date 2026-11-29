@@ -93,7 +93,7 @@ func TestNoteMessage(t *testing.T) {
 // A whole session against a fake board on the other end of a pipe.
 func TestSession(t *testing.T) {
 	inbox, pages = &notify.Inbox{}, newPageStore()
-	slowC, gpuR = sysstat.StartCollectors(), &sysstat.GPUReader{}
+	slowC, gpuR, aiR = sysstat.StartCollectors(), &sysstat.GPUReader{}, &sysstat.AIWatcher{}
 	pc, boardEnd := net.Pipe()
 	done := make(chan error, 1)
 	go func() { done <- session(pc, "test") }()

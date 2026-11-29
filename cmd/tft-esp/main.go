@@ -99,7 +99,7 @@ func main() {
 		return
 	case "screen", "bright":
 		if flag.NArg() < 1 {
-			log.Fatalf("usage: tft-esp %s %s", cmd, map[string]string{"screen": "home|cores|memory|gpu|network|disks|docker|claude|agents|clock|settings|PAGE-ID", "bright": "10-100"}[cmd])
+			log.Fatalf("usage: tft-esp %s %s", cmd, map[string]string{"screen": "home|cores|memory|gpu|ai|network|disks|docker|claude|agents|clock|settings|PAGE-ID", "bright": "10-100"}[cmd])
 		}
 		if err := notify.CallDaemon("tft-esp", notify.Request{Cmd: cmd, ID: flag.Arg(0)}, nil, 3*time.Second); err != nil {
 			log.Fatal(err)
@@ -118,7 +118,7 @@ func main() {
 		log.Fatalf("unknown command %q (use: install, uninstall, feed, status, screen, bright, touch, shot, video, version)", cmd)
 	}
 
-	slowC, gpuR = sysstat.StartCollectors(), sysstat.StartGPU()
+	slowC, gpuR, aiR = sysstat.StartCollectors(), sysstat.StartGPU(), sysstat.StartAI()
 	startBright, zoneList = *bright, *zones
 	listen(*shared)
 	go watchCtx()

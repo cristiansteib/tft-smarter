@@ -11,12 +11,17 @@ firmware and its own PC daemon, `tft-esp`. The Mega keeps `firmware/mega` and `t
 ## Screens
 
 Swipe left / right between them, tap the house in the top bar to come back to the Overview, and tap a card to open
-the screen with more about it (CPU gauge → cores, RAM → memory, GPU → GPU, traffic → network, load → disks,
+the screen with more about it (CPU gauge → cores, RAM → memory, GPU → GPU → its VRAM card → Local AI, traffic → network, load → disks,
 Docker → Docker, Claude → Claude, a process list → processes...). Screens taller than the display scroll up / down.
 
-- **Overview**: CPU, RAM and GPU rings with temperature rings, the network chart, load / Docker / Claude.
+- **Overview**: CPU, RAM and GPU rings with temperature rings (and, innermost in the GPU's, a violet one for its
+  memory, VRAM), the network chart, load / Docker / Claude.
 - **CPU cores**: a bar per core and the busiest processes. **Processes**: the ten busiest by CPU and by memory.
-- **Memory**, **GPU** (load, VRAM, power, heat, last minute), **Network** (rates, traffic, ping), **Disks** (every
+- **Memory**, **GPU** (load, VRAM in GB, power, heat, last minute), **Local AI** (every Ollama server on the
+  machine, on the host and in Docker: what runs now (loading a model, reading a prompt and how far, writing and how
+  many tokens a second), the last answer's speed, requests in the last ten minutes, each loaded model with its size,
+  quantization and how much of it fits in VRAM (amber when part spills to the CPU), when it unloads, two minutes of
+  speed, the GPU's memory, and each server's version and installed models), **Network** (rates, traffic, ping), **Disks** (every
   filesystem, load averages, uptime), **Docker** (running, unhealthy by name, the biggest containers).
 - **Claude**: context, 5-hour and weekly usage in Claude's colours (the rings sweep in), when the window resets, and a
   stage with the Claude Code mascot in a mood from the sessions and the usage: a hand up when a session waits for you
@@ -52,7 +57,7 @@ tft-esp -port tcp://192.168.0.40  # or name it: an address, or /dev/ttyUSB0
 tft-esp install                   # as a systemd user service, like tft-monitor
 tft-esp feed install              # in each other account: its agents and Claude usage, to the screen
 tft-esp status                    # link, firmware, frame rate, free memory
-tft-esp screen gpu                # show a screen: home cores processes memory gpu network disks docker claude agents
+tft-esp screen gpu                # show a screen: home cores processes memory gpu ai network disks docker claude agents
                                   # clock settings, or a page id; clock/2 = the Clock's world page
 tft-esp bright 40                 # 10..100 %, kept on the board (-bright N sets it at every connection)
 tft-esp shot shot.png             # a pixel-exact screenshot, over USB or WiFi

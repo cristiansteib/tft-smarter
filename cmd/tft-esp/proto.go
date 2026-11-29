@@ -72,7 +72,50 @@ type slowMsg struct {
 	Agents []agentMsg `json:"agents"`
 	User   string     `json:"user,omitempty"` // who sits at the machine (several accounts may be logged in)
 	Zones  []zoneMsg  `json:"zones"`          // the Clock screen's world page
+	AI     *aiMsg     `json:"ai,omitempty"`   // the local AI (Ollama), when a server answers
 }
+
+// aiMsg is the Local AI screen: the Ollama servers, the models loaded, and what runs.
+type aiMsg struct {
+	Srv   []aiSrvMsg `json:"srv"`
+	Run   []aiRunMsg `json:"run"`
+	Ph    int        `json:"ph"`    // aiIdle, aiPrompt, aiGen, aiLoad
+	TPS   f1         `json:"tps"`   // writing, tokens/s
+	PPS   f1         `json:"pps"`   // reading the prompt, tokens/s
+	Prog  int        `json:"prog"`  // how far into the prompt, %
+	Gen   int        `json:"gen"`   // tokens written so far
+	Last  f1         `json:"last"`  // the last answer: tokens/s
+	LastN int        `json:"lastn"` // and its tokens
+	Req   int        `json:"req"`   // requests in the last ten minutes
+	CPU   int        `json:"cpu"`   // the runners' CPU, % of one core
+	VU    int        `json:"vu"`    // the GPU's memory in use, MB
+	VT    int        `json:"vt"`    // and all of it
+}
+
+type aiSrvMsg struct {
+	V  string `json:"v"`  // version
+	At string `json:"at"` // "host :11434", or the container's name
+	N  int    `json:"n"`  // models installed
+	GB f1     `json:"gb"` // their size
+}
+
+type aiRunMsg struct {
+	N   string `json:"n"`
+	P   string `json:"p,omitempty"` // parameters: 26.1B
+	Q   string `json:"q,omitempty"` // quantization: Q4_K_M
+	GB  f1     `json:"gb"`          // its size in memory
+	VGB f1     `json:"vgb"`         // the part on the GPU
+	Ctx int    `json:"ctx"`
+	Exp int    `json:"exp"` // seconds until it unloads (-1: never)
+	S   int    `json:"s"`   // its server
+}
+
+const (
+	aiIdle = iota
+	aiPrompt
+	aiGen
+	aiLoad
+)
 
 // agentMsg is one live Claude Code session: the board draws a little Claude for each.
 type agentMsg struct {

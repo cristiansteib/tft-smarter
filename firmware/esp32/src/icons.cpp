@@ -125,6 +125,15 @@ void icon(Spr &s, int ox, int oy, int x, int y, int r, const char *n, uint16_t c
       s.fillSmoothCircle(p.first + ox, p.second + oy, R * .22f, c);
       s.fillSmoothCircle(p.first + ox, p.second + oy, R * .1f, col::BG);
     }
+  } else if (!strcmp(n, "chip")) {   // a processor: pins on four sides, a core inside
+    float a = R * .55f;
+    for (int i = -1; i <= 1; i++) {
+      float o = i * R * .36f;
+      line(s, ox, oy, x + o, y - R * .92f, x + o, y - a, w * .8f, c); line(s, ox, oy, x + o, y + a, x + o, y + R * .92f, w * .8f, c);
+      line(s, ox, oy, x - R * .92f, y + o, x - a, y + o, w * .8f, c); line(s, ox, oy, x + a, y + o, x + R * .92f, y + o, w * .8f, c);
+    }
+    s.fillSmoothRoundRect(x - a + ox, y - a + oy, 2 * a, 2 * a, R * .18f, c);
+    s.fillSmoothRoundRect(x - a * .45f + ox, y - a * .45f + oy, a * .9f, a * .9f, R * .08f, col::BG);
   } else if (!strcmp(n, "bot")) {
     s.fillSmoothRoundRect(x - R * .75f + ox, y - R * .5f + oy, R * 1.5f, R * 1.15f, R * .3f, c);
     line(s, ox, oy, x, y - R * .5f, x, y - R * .85f, w * .8f, c);
