@@ -3,6 +3,7 @@ package sysstat
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -42,8 +43,9 @@ func TestScanProcsFindsItself(t *testing.T) {
 		t.Skip("no /proc")
 	}
 	found := false
+	self := filepath.Base(os.Args[0])
 	for name, a := range procs {
-		if strings.HasPrefix("tft-monitor.test", name) && a.rss > 0 { // comm is cut to 15 characters
+		if strings.HasPrefix(self, name) && a.rss > 0 { // comm is cut to 15 characters
 			found = true
 		}
 	}
