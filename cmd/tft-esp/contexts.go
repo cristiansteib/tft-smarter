@@ -207,7 +207,7 @@ func (m machineCtx) agentList(now time.Time) []agentMsg {
 		out = append(out, agentMsg{
 			ID: clip(a.User+id, 8), Name: clip(ascii(name), 18), Busy: st == agentBusy || st == agentShell, St: st,
 			For:  min(max(0, int(now.Sub(a.Since).Seconds())), 65535),
-			Kind: clip(a.Kind, 11), Ti: clip(ascii(a.Title), 31),
+			Kind: clip(a.Kind, 11), Ti: clip(ascii(a.Title), 31), Tok: (a.CtxTok + 500) / 1000, Win: a.CtxWin / 1000,
 		})
 	}
 	return out

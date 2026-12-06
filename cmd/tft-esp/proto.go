@@ -130,13 +130,15 @@ const (
 
 // agentMsg is one live Claude Code session: the board draws a little Claude for each.
 type agentMsg struct {
-	ID   string `json:"id"`           // the start of the session id: what the board picks its colour from
-	Name string `json:"n"`            // the project
-	Busy bool   `json:"b"`            // working (busy or shell)
-	St   int    `json:"st"`           // agentIdle, agentBusy, agentShell, agentWaiting
-	For  int    `json:"for"`          // seconds in that state
-	Kind string `json:"k,omitempty"`  // claude-code, codex, opencode, devin...
-	Ti   string `json:"ti,omitempty"` // what it is doing (its terminal's title)
+	ID   string `json:"id"`            // the start of the session id: what the board picks its colour from
+	Name string `json:"n"`             // the project
+	Busy bool   `json:"b"`             // working (busy or shell)
+	St   int    `json:"st"`            // agentIdle, agentBusy, agentShell, agentWaiting
+	For  int    `json:"for"`           // seconds in that state
+	Kind string `json:"k,omitempty"`   // claude-code, codex, opencode, devin...
+	Ti   string `json:"ti,omitempty"`  // what it is doing (its terminal's title)
+	Tok  int    `json:"tok,omitempty"` // the tokens in its context, thousands
+	Win  int    `json:"win,omitempty"` // its model's window, thousands (0: unknown)
 }
 
 const (

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -71,9 +72,13 @@ func newestSession(home string) (best *session, live int) {
 	return
 }
 
-// usageCache remembers the last transcript read: an idle session's file does not change, so it is not read again.
-var usageCache struct {
-	path  string
+// usageCache remembers the transcripts read: an idle session's file does not change, so it is not read again.
+var usageCache = struct {
+	sync.Mutex
+	m map[string]usageEntry
+}{m: map[string]usageEntry{}}
+
+type usageEntry struct {
 	size  int64
 	mod   time.Time
 	model string
@@ -88,12 +93,17 @@ func lastUsage(path string) (string, int) {
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err == nil && usageCache.path == path && usageCache.size == st.Size() && usageCache.mod.Equal(st.ModTime()) {
-		return usageCache.model, usageCache.used
+	usageCache.Lock()
+	defer usageCache.Unlock()
+	if e, ok := usageCache.m[path]; ok && err == nil && e.size == st.Size() && e.mod.Equal(st.ModTime()) {
+		return e.model, e.used
 	}
 	model, used := scanUsage(f, st, err)
 	if err == nil {
-		usageCache.path, usageCache.size, usageCache.mod, usageCache.model, usageCache.used = path, st.Size(), st.ModTime(), model, used
+		if len(usageCache.m) > 64 { // sessions come and go: start over rather than grow
+			usageCache.m = map[string]usageEntry{}
+		}
+		usageCache.m[path] = usageEntry{st.Size(), st.ModTime(), model, used}
 	}
 	return model, used
 }
@@ -200,6 +210,8 @@ type Agent struct {
 	Since   time.Time // when it entered that state
 	Updated time.Time
 	Pid     int
+	// the context its last turn filled (tokens) and the model's window, 0 when unknown
+	CtxTok, CtxWin int
 }
 
 // ClaudeAgents lists the live Claude Code sessions (their process still runs), in the order of their ids, so each
@@ -221,6 +233,9 @@ func ClaudeAgents() []Agent {
 			continue
 		}
 		a := Agent{ID: s.SessionID, Project: filepath.Base(s.Cwd), State: s.Status, Updated: time.UnixMilli(s.UpdatedAt), Pid: s.Pid}
+		if model, used := lastUsage(home + "/.claude/projects/" + slugRe.ReplaceAllString(s.Cwd, "-") + "/" + s.SessionID + ".jsonl"); model != "" {
+			a.CtxTok, a.CtxWin = used, ctxWindow(model)
+		}
 		switch a.State {
 		case "busy", "shell", "waiting", "idle":
 		default: // an older Claude Code, or a state it learnt since

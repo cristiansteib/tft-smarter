@@ -118,6 +118,21 @@ static void updateMood() {
   strlcpy(shownWhy, why, sizeof shownWhy);
 }
 
+// Which session's context the first gauge shows: the one the user touched on the stage (for 30 s), else the newest.
+static char selId[10];
+static uint32_t selUntil;
+static int selIdx() {
+  if (!selId[0] || now >= selUntil) return -1;
+  for (int i = 0; i < S.nagents; i++) if (!strcmp(S.agents[i].id, selId)) return i;
+  return -1;
+}
+struct CtxView { int pct, tok, win, who; };        // who: the touched session's index (-1: the newest one)
+static CtxView ctxView() {
+  int w = selIdx();
+  if (w >= 0 && S.agents[w].win > 0) return {min(100, (S.agents[w].tok * 100 + S.agents[w].win / 2) / S.agents[w].win), S.agents[w].tok, S.agents[w].win, w};
+  return {S.ctx, S.tok, S.win, -1};
+}
+
 // the stage: Claude itself on the left, a little one for every session running on this machine (in its colour,
 // wandering and typing while a turn runs, still and typing slowly while a background command runs, a hand up while it
 // waits for the user, standing between turns, asleep once idle a while)
@@ -170,11 +185,40 @@ static void stage(Spr &s, int ox, int oy, const Rect &q) {
     if ((int)strlen(S.agents[i].name) > fit && fit > 1) name[fit - 1] = '.';
     uint16_t nc = a.st == AG_WAIT ? (urgent ? col::CORAL : col::AMBER) : awake ? col::TEXT : col::DIM;
     text(s, ox, oy, x, q.y + 100, name, &fonts::Font0, nc, middle_center);
+    if (i == selIdx()) s.fillRect(x - slot / 2 + 3 + ox, q.y + 108 + oy, slot - 6, 2, c);   // whose context the gauge shows
   }
   if (S.nagents > 6) {
     char b[8];
     snprintf(b, sizeof b, "+%d", S.nagents - 6);
     text(s, ox, oy, q.x + q.w - 10, q.y + 14, b, &fonts::Font2, col::DIM, middle_right);
+  }
+}
+
+// The context as /context draws it: a field of cells, each a share of the window. Used ones are filled (peach to coral
+// as it fills, the newest breathing, a glint running over them), free ones are corner brackets, and the last ones, where
+// Claude Code starts compacting, carry a cross.
+static void ctxGrid(Spr &s, int ox, int oy, int cx, const CtxView &v, float pct) {
+  const int COLS = 10, ROWS = 5, N = COLS * ROWS, P = 14, X0 = cx - COLS * P / 2, Y0 = 62, FULL = N * 85 / 100;
+  float used = pct * N / 100;
+  int whole = (int)used;
+  float glint = fmodf(now / 55.0f, N + 24) - 6;
+  for (int k = 0; k < N; k++) {
+    int x = X0 + (k % COLS) * P + 2 + ox, y = Y0 + (k / COLS) * P + 2 + oy;
+    if (k < whole || (k == whole && used - whole > 0.05f)) {
+      float part = k < whole ? 1 : used - whole;
+      uint16_t c = claudeArc((k + 0.5f) / N, nullptr);
+      float gl = 1 - fabsf(k - glint) / 2.5f;
+      if (gl > 0) c = mix(c, col::TEXT, 0.45f * gl);
+      if (k == whole || k == whole - 1) c = mix(c, col::TEXT, 0.18f + 0.18f * wave((float)now, 1400));   // the newest breathes
+      s.fillRect(x + 1, y + 1, 8, 8, mix(col::CARD2, c, 0.35f + 0.65f * part));
+      s.fillRect(x, y + 3, 10, 4, mix(col::CARD2, c, 0.35f + 0.65f * part));
+      s.fillRect(x + 3, y, 4, 10, mix(col::CARD2, c, 0.35f + 0.65f * part));
+    } else {
+      uint16_t c = mix(col::CARD, col::DIM, k >= FULL ? 0.85f : 0.62f);
+      s.drawFastHLine(x, y, 3, c); s.drawFastHLine(x + 7, y, 3, c); s.drawFastHLine(x, y + 9, 3, c); s.drawFastHLine(x + 7, y + 9, 3, c);
+      s.drawFastVLine(x, y, 3, c); s.drawFastVLine(x + 9, y, 3, c); s.drawFastVLine(x, y + 7, 3, c); s.drawFastVLine(x + 9, y + 7, 3, c);
+      if (k >= FULL) { s.drawLine(x + 3, y + 3, x + 6, y + 6, c); s.drawLine(x + 6, y + 3, x + 3, y + 6, c); }
+    }
   }
 }
 
@@ -356,6 +400,22 @@ static void draw(Spr &s, int ox, int oy, const Rect &tile, int dx) {
     Rect r = {(int16_t)(GX[i] - 78), 30, 156, 120};
     if (!visible(r, tile, dx)) continue;
     int cx = GX[i] + dx, cy = RY;
+    if (i == 0) {                                  // the context: cells, not a ring
+      CtxView v = ctxView();
+      if (v.pct < 0) { text(s, ox, oy, cx, cy - 8, "-", &fonts::FreeSansBold18pt7b, col::TEXT, middle_center); }
+      else {
+        ctxGrid(s, ox, oy, cx, v, sClaude[0].x);
+        snprintf(b, sizeof b, "%d%%", (int)(sClaude[0].x + 0.5f));
+        text(s, ox, oy, cx - 70, 44, b, &fonts::FreeSansBold12pt7b, col::TEXT, middle_left);
+        if (v.win > 0) {
+          if (v.win >= 1000) snprintf(b, sizeof b, "%dk of %dM", v.tok, v.win / 1000); else snprintf(b, sizeof b, "%dk of %dk", v.tok, v.win);
+          text(s, ox, oy, cx + 70, 45, b, &fonts::Font2, col::DIM, middle_right);
+        }
+      }
+      if (v.who >= 0) text(s, ox, oy, cx, cy + 50, S.agents[v.who].name, &fonts::FreeSansBold9pt7b, agentColor(v.who), middle_center);
+      else text(s, ox, oy, cx, cy + 50, L[0], &fonts::FreeSansBold9pt7b, col::DIM, middle_center);
+      continue;
+    }
     ring(s, ox, oy, cx, cy, RO, RI, v[i] < 0 ? 0 : sClaude[i].x / 100, col::CARD2, col::BG, claudeArc, nullptr);
     if (v[i] < 0) strcpy(b, "-"); else snprintf(b, sizeof b, "%d%%", (int)(sClaude[i].x + 0.5f));
     text(s, ox, oy, cx, cy - 8, b, &fonts::FreeSansBold18pt7b, col::TEXT, middle_center);
@@ -370,9 +430,9 @@ static void draw(Spr &s, int ox, int oy, const Rect &tile, int dx) {
 static void regions(Regions &out) {
   uint32_t h = 0;
   for (int i = 0; i < 3; i++) h = mixHash(h, (uint32_t)(sClaude[i].x * 4));
-  h = mixHash(h, S.reset); h = mixHash(h, S.tok); h = mixHash(h, S.proj); h = mixHash(h, S.plan); h = mixHash(h, S.age >= 30 ? S.age : 0);
+  h = mixHash(h, S.reset); h = mixHash(h, S.tok); h = mixHash(h, selIdx() + 1); h = mixHash(h, ctxView().tok); h = mixHash(h, S.proj); h = mixHash(h, S.plan); h = mixHash(h, S.age >= 30 ? S.age : 0);
   h = mixHash(h, strHash(S.mdl)); h = mixHash(h, strHash(S.endAt)); h = mixHash(h, strHash(S.wkAt));
-  out.add({8, 32, 464, 118}, mixHash(mixHash(h, S.s5h), timeLeft(0) >= 0 || timeLeft(1) >= 0 ? now / 70 : now / 500));   // the clock rings pulse
+  out.add({8, 32, 464, 118}, mixHash(mixHash(h, S.s5h), now / 70));   // the glint, the pulses and the clock rings
   h = mixHash(S.age >= 30, S.s5h); h = mixHash(h, S.wk); h = mixHash(h, S.ctx); h = mixHash(h, S.nagents); h = mixHash(h, S.reset);
   out.add(CL_TICK, mixHash(h, now / 60));              // fades and counts down: about 16 frames a second
   // the stage moves all the time (the minis breathe even idle): about 25 frames a second
@@ -382,15 +442,23 @@ static void regions(Regions &out) {
 }
 
 static void animate() {
-  int8_t cv[3] = {S.ctx, S.s5h, S.wk};
+  int8_t cv[3] = {(int8_t)ctxView().pct, S.s5h, S.wk};
   for (int i = 0; i < 3; i++) sClaude[i].step(max(0, (int)cv[i]), dt, 5);
 }
 
 static void enter(int) { for (auto &c : sClaude) c.snap(0); }   // its rings sweep in from empty
 
 static void tap(int x, int cy) {
-  if (x >= CL_STAGE.x + 124 || cy < CL_STAGE.y) return;   // Claude itself, on the stage
-  demoMood = now < demoUntil ? (demoMood + 1) % 7 : (uint8_t)shownMood;
+  if (cy < CL_STAGE.y) { selId[0] = 0; return; }       // the gauges: back to the newest session
+  int sx = CL_STAGE.x + 124, slot = (CL_STAGE.w - 124 - 8) / 6;
+  if (x >= sx) {                                       // a session: its context on the first gauge (again: let go)
+    int i = (x - sx) / slot;
+    if (i >= min((int)S.nagents, 6)) return;
+    if (i == selIdx()) selId[0] = 0;
+    else { strlcpy(selId, S.agents[i].id, sizeof selId); selUntil = now + 30000; }
+    return;
+  }
+  demoMood = now < demoUntil ? (demoMood + 1) % 7 : (uint8_t)shownMood;   // Claude itself: its moods, one tap at a time
   if (now >= demoUntil) demoMood = (demoMood + 1) % 7;
   demoUntil = now + 6000;
   moodSince = now;

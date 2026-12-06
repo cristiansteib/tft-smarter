@@ -28,6 +28,9 @@ type AgentInfo struct {
 	Since time.Time `json:"since"`           // when it entered that state
 	User  string    `json:"user,omitempty"`  // filled in by the daemon: whose it is
 	Pid   int       `json:"pid,omitempty"`   // its process, when known: what joins the same agent from two sources
+	// the context its last turn filled and the model's window, in tokens (0: unknown)
+	CtxTok int `json:"ctxTok,omitempty"`
+	CtxWin int `json:"ctxWin,omitempty"`
 }
 
 // UserContext is what one account knows: its agents and its Claude usage.
@@ -190,7 +193,7 @@ func mergeAgents(claude []Agent, herdr []herdrAgent) []AgentInfo {
 	used := map[*herdrAgent]bool{}
 	var out []AgentInfo
 	for _, c := range claude {
-		a := AgentInfo{Key: "claude:" + c.ID, Kind: "claude-code", Name: c.Project, State: c.State, Since: c.Since, Pid: c.Pid}
+		a := AgentInfo{Key: "claude:" + c.ID, Kind: "claude-code", Name: c.Project, State: c.State, Since: c.Since, Pid: c.Pid, CtxTok: c.CtxTok, CtxWin: c.CtxWin}
 		if h := byPid[c.Pid]; h != nil {
 			used[h] = true
 			a.Name, a.Title = h.Name, h.Title
