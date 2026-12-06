@@ -58,6 +58,15 @@ type claudeMsg struct {
 	Wk    int `json:"wk"`
 	Reset int `json:"reset"` // minutes until the 5-hour window resets
 	Busy  int `json:"busy"`
+	// the strip under the rings
+	Tok   int    `json:"tok,omitempty"`   // tokens in the context, thousands
+	Win   int    `json:"win,omitempty"`   // the context window, thousands
+	Model string `json:"model,omitempty"` // as short as it reads
+	End   string `json:"end,omitempty"`   // when the 5-hour window ends, local "15:04" ("" = none open)
+	WkAt  string `json:"wkat,omitempty"`  // when the week resets, local "Mon 15:04"
+	Proj  int    `json:"proj"`            // the week's use projected to its end, % (-1: unknown)
+	Plan  int    `json:"plan"`            // points ahead (+) or behind (-) an even spread over the week
+	Age   int    `json:"age"`             // minutes since the usage numbers were fetched (-1: unknown)
 }
 
 type slowMsg struct {

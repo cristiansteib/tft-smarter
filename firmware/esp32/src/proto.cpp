@@ -90,6 +90,8 @@ static void readSlow(JsonDocument &doc) {
   s.claude = cl.is<JsonObjectConst>();
   s.ctx = cl["ctx"] | -1; s.s5h = cl["s5h"] | -1; s.wk = cl["wk"] | -1;
   s.reset = cl["reset"] | -1; s.busy = (cl["busy"] | 0) != 0;
+  s.tok = cl["tok"] | 0; s.win = cl["win"] | 0; s.proj = cl["proj"] | -1; s.plan = cl["plan"] | 0; s.age = cl["age"] | -1;
+  copyStr(s.mdl, sizeof s.mdl, cl["model"]); copyStr(s.endAt, sizeof s.endAt, cl["end"]); copyStr(s.wkAt, sizeof s.wkAt, cl["wkat"]);
   readNamed(s.top, s.ntop, doc["top"]); readNamed(s.mem, s.nmem, doc["mem"]); readNamed(s.disks, s.ndisks, doc["disks"]);
   readNamed(s.dTop, s.ndTop, dk["top"].as<JsonArrayConst>(), 8);
   s.ndBad = 0;

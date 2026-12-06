@@ -460,3 +460,19 @@ func TestNeedFlash(t *testing.T) {
 		t.Error("a release that does not say its firmware changed flashes nothing")
 	}
 }
+
+func TestClaudeOf(t *testing.T) {
+	now := time.Now()
+	c := &sysstat.Claude{Ctx: 18, S5h: 10, S5hResetMin: 90, Wk: 20, WkProj: 40, UsageAge: 3, CtxTok: 177450, CtxWin: 1_000_000,
+		Model: "claude-sonnet-5-5", SessionResetAt: now.Add(90 * time.Minute), WeeklyResetAt: now.Add(3*24*time.Hour + 12*time.Hour)}
+	m := claudeOf(c, now)
+	if m.Tok != 177 || m.Win != 1000 || m.Model != "sonnet-5-5" || m.End == "" || m.WkAt == "" || m.Proj != 40 {
+		t.Fatalf("%+v", m)
+	}
+	if m.Plan != -30 { // 3.5 days left: half the week gone, 20% used
+		t.Fatalf("plan = %d, want -30", m.Plan)
+	}
+	if m := claudeOf(&sysstat.Claude{Wk: -1, S5hResetMin: -1}, now); m.End != "" || m.WkAt != "" {
+		t.Fatalf("no window, no week: %+v", m)
+	}
+}

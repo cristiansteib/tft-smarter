@@ -16,6 +16,12 @@ import (
 type Claude struct {
 	Ctx, S5h, S5hResetMin, Wk, Busy int
 	Sessions                        int // live Claude Code sessions
+	// the context's tokens and window, and the model they were counted for (the newest session's last turn)
+	CtxTok, CtxWin int
+	Model          string
+	// WkProj is the week's use projected to its end (-1: unknown); UsageAge is how long ago the usage numbers were
+	// fetched, in minutes (-1: unknown)
+	WkProj, UsageAge int
 	// from the usage file: exact reset times, and when the numbers were fetched
 	SessionResetAt, WeeklyResetAt, FetchedAt time.Time
 }
@@ -126,14 +132,15 @@ func scanUsage(f *os.File, st os.FileInfo, statErr error) (string, int) {
 }
 
 func ClaudeStats() Claude {
-	c := Claude{Ctx: 0, S5h: -1, S5hResetMin: -1, Wk: -1}
+	c := Claude{Ctx: 0, S5h: -1, S5hResetMin: -1, Wk: -1, WkProj: -1, UsageAge: -1}
 	home, _ := os.UserHomeDir()
 	s, live := newestSession(home)
 	c.Sessions = live
 	if s != nil {
 		path := home + "/.claude/projects/" + slugRe.ReplaceAllString(s.Cwd, "-") + "/" + s.SessionID + ".jsonl"
 		if model, used := lastUsage(path); model != "" {
-			c.Ctx = min(100, int(100*float64(used)/float64(ctxWindow(model))+0.5))
+			c.CtxTok, c.CtxWin, c.Model = used, ctxWindow(model), model
+			c.Ctx = min(100, int(100*float64(used)/float64(c.CtxWin)+0.5))
 			if s.Status == "busy" {
 				c.Busy = 1
 			}
@@ -152,18 +159,32 @@ func ClaudeStats() Claude {
 			SessionReset string  `json:"session_reset"`
 			WeeklyReset  string  `json:"weekly_reset"`
 			FetchedAt    int64   `json:"fetched_at"`
+			Forecast     struct {
+				Ready      bool    `json:"ready"`
+				ProjWeekly float64 `json:"proj_weekly"`
+			} `json:"forecast"`
 		}
 		if json.Unmarshal(b, &u) == nil && u.HasUsage {
 			c.S5h, c.Wk = int(u.SessionPct+0.5), int(u.WeeklyPct+0.5)
-			if t, err := time.Parse(time.RFC3339, u.SessionReset); err == nil {
-				c.S5hResetMin = max(0, int(time.Until(t).Minutes()))
-				c.SessionResetAt = t
+			// a zero time (year 1) says no 5-hour window is open (nothing was asked since the last one ended); a
+			// time already past says the numbers are from before it ended: the window is empty now
+			if t, err := time.Parse(time.RFC3339, u.SessionReset); err == nil && t.Year() > 2000 {
+				if time.Until(t) > 0 {
+					c.S5hResetMin = int(time.Until(t).Minutes())
+					c.SessionResetAt = t
+				} else {
+					c.S5h = 0
+				}
+			}
+			if u.Forecast.Ready {
+				c.WkProj = int(u.Forecast.ProjWeekly + 0.5)
 			}
 			if t, err := time.Parse(time.RFC3339, u.WeeklyReset); err == nil {
 				c.WeeklyResetAt = t
 			}
 			if u.FetchedAt > 0 {
 				c.FetchedAt = time.Unix(u.FetchedAt, 0)
+				c.UsageAge = max(0, int(time.Since(c.FetchedAt).Minutes()))
 			}
 		}
 	}

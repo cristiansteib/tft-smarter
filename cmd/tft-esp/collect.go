@@ -28,7 +28,7 @@ func slowData() slowMsg {
 	}
 	m := latestCtx()
 	if c := m.claude(); c != nil && (c.Ctx >= 0 || c.S5h >= 0) {
-		s.Claude = &claudeMsg{c.Ctx, c.S5h, c.Wk, c.S5hResetMin, c.Busy}
+		s.Claude = claudeOf(c, time.Now())
 	}
 	s.User = m.active
 	for _, p := range top.CPU[:min(len(top.CPU), 10)] { // the Processes screen lists ten of each
@@ -84,4 +84,29 @@ func atoi(s string) int {
 		n = n*10 + int(c-'0')
 	}
 	return n
+}
+
+// claudeOf is what the board shows of Claude's usage: the three rings and the strip under them.
+func claudeOf(c *sysstat.Claude, now time.Time) *claudeMsg {
+	m := &claudeMsg{Ctx: c.Ctx, S5h: c.S5h, Wk: c.Wk, Reset: c.S5hResetMin, Busy: c.Busy,
+		Tok: (c.CtxTok + 500) / 1000, Win: c.CtxWin / 1000, Model: strings.TrimPrefix(c.Model, "claude-"),
+		Proj: c.WkProj, Age: c.UsageAge}
+	if !c.SessionResetAt.IsZero() {
+		m.End = c.SessionResetAt.Local().Format("15:04")
+	}
+	if !c.WeeklyResetAt.IsZero() {
+		m.WkAt = c.WeeklyResetAt.Local().Format("Mon 15:04")
+		if c.Wk >= 0 { // the week is the 7 days up to its reset: an even spread would have used this much by now
+			gone := 100 * (1 - float64(c.WeeklyResetAt.Sub(now))/float64(7*24*time.Hour))
+			m.Plan = int(float64(c.Wk) - min(100, max(0, gone)) + 0.5*sign(float64(c.Wk)-gone))
+		}
+	}
+	return m
+}
+
+func sign(x float64) float64 {
+	if x < 0 {
+		return -1
+	}
+	return 1
 }
