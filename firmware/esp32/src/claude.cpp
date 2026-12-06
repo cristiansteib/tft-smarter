@@ -129,7 +129,10 @@ static int selIdx() {
 struct CtxView { int pct, tok, win, who; };        // who: the touched session's index (-1: the newest one)
 static CtxView ctxView() {
   int w = selIdx();
-  if (w >= 0 && S.agents[w].win > 0) return {min(100, (S.agents[w].tok * 100 + S.agents[w].win / 2) / S.agents[w].win), S.agents[w].tok, S.agents[w].win, w};
+  if (w >= 0) {                                    // its own, or nothing: never the newest session's under its name
+    if (S.agents[w].win <= 0) return {-1, 0, 0, w};
+    return {min(100, (S.agents[w].tok * 100 + S.agents[w].win / 2) / S.agents[w].win), S.agents[w].tok, S.agents[w].win, w};
+  }
   return {S.ctx, S.tok, S.win, -1};
 }
 

@@ -170,6 +170,9 @@ func herdrAgents() []herdrAgent {
 		if t.Fg != nil {
 			a.pid = t.Fg.Pid
 		}
+		if m, _, ok := strings.Cut(t.Address, "/"); ok && t.Agent == "claude-code" && a.pid > 0 {
+			a.CtxTok, a.CtxWin = remoteContext(m, a.pid) // an agent on another machine herdr reaches
+		}
 		out = append(out, a)
 	}
 	return out
@@ -224,4 +227,59 @@ func ActiveUser() string {
 		return ""
 	}
 	return strings.TrimSpace(string(name))
+}
+
+// remoteContext is the context of a Claude Code session on another machine herdr reaches (machine/tN): its transcript is
+// read there through herdr's exec. The ssh round trip is slow, so the answer comes from a cache refreshed in the
+// background (a first call returns 0, unknown).
+var remoteCtx = struct {
+	sync.Mutex
+	m map[string]remoteEntry
+}{m: map[string]remoteEntry{}}
+
+type remoteEntry struct {
+	tok, win int
+	at       time.Time
+	busy     bool
+}
+
+func remoteContext(machine string, pid int) (tok, win int) {
+	key := machine + "/" + strconv.Itoa(pid)
+	remoteCtx.Lock()
+	defer remoteCtx.Unlock()
+	e := remoteCtx.m[key]
+	if !e.busy && time.Since(e.at) > 30*time.Second {
+		e.busy = true
+		remoteCtx.m[key] = e
+		go func() {
+			model, used := fetchRemoteUsage(machine, pid)
+			remoteCtx.Lock()
+			defer remoteCtx.Unlock()
+			n := remoteEntry{at: time.Now(), tok: used, win: 0}
+			if model != "" {
+				n.win = ctxWindow(model)
+			} else if old := remoteCtx.m[key]; old.win > 0 { // a failed read keeps the last answer
+				n.tok, n.win = old.tok, old.win
+			}
+			remoteCtx.m[key] = n
+		}()
+	}
+	return e.tok, e.win
+}
+
+// fetchRemoteUsage reads the tail of the session's transcript over there: the session file named by the pid gives the
+// session id, the transcript lives under projects/*/<id>.jsonl.
+func fetchRemoteUsage(machine string, pid int) (string, int) {
+	bin := herdrBin()
+	if bin == "" {
+		return "", 0
+	}
+	script := `f="$HOME/.claude/sessions/` + strconv.Itoa(pid) + `.json"; id=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$f" | head -1); [ -n "$id" ] && for t in "$HOME"/.claude/projects/*/"$id".jsonl; do tail -c 262144 "$t" | grep '"usage"' | tail -n 40; done`
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "exec", "--on", machine, script).Output()
+	if err != nil {
+		return "", 0
+	}
+	return parseUsage(out)
 }

@@ -114,6 +114,11 @@ func scanUsage(f *os.File, st os.FileInfo, statErr error) (string, int) {
 		f.Seek(st.Size()-tail, io.SeekStart)
 	}
 	data, _ := io.ReadAll(f)
+	return parseUsage(data)
+}
+
+// parseUsage finds the last assistant turn's model and tokens in transcript lines.
+func parseUsage(data []byte) (string, int) {
 	lines := bytes.Split(data, []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
 		if !bytes.Contains(lines[i], []byte(`"usage"`)) {
