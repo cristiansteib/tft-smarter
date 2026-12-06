@@ -5,7 +5,7 @@
 
 static const Rect CL_STAGE = {8, 188, 464, 128};
 static const Rect CL_TICK = {8, 152, 464, 26};          // the ticker, one row between the rings and the stage
-static const int RY = 86, RO = 54, RI = 44;            // the rings' centre line and radii
+static const int RY = 91, RO = 52, RI = 42;            // the rings' centre line and radii; the clock ring is 3-7 px outside
 static const uint16_t AGENT_C[8] = {rgb(217, 119, 87), rgb(79, 230, 255), rgb(180, 140, 255), rgb(39, 214, 180),
                                     rgb(255, 176, 32), rgb(255, 79, 163), rgb(74, 168, 255), rgb(155, 225, 93)};
 static Spring sClaude[3];
@@ -178,6 +178,45 @@ static void stage(Spr &s, int ox, int oy, const Rect &q) {
   }
 }
 
+// ---- the clock rings and the pace ----
+// Around the 5-hour and week rings runs a thinner one that is the time left to the reset: full when the window opens and
+// emptying toward the reset (in segments of an hour, or of a day), its head pulsing once a second. Inside, a tick marks
+// where an even spend would be by now; when the arc is ahead of it (the budget goes faster than the time passes) coral
+// dots run from the arc's head to where it ends up, and the number's second line alternates the countdown with the
+// time to the limit: "full in 1h40m" with 4 days to go says it all.
+static float timeLeft(int i) {                      // seconds to the 5-hour window's end / the week's reset (-1: unknown)
+  int32_t v = i == 0 ? S.rs : S.ws;
+  if (v < 0) return i == 0 && S.reset >= 0 ? S.reset * 60.0f : -1;
+  return max(0.0f, v - (now - S.slowAt) / 1000.0f);
+}
+struct Pace { bool ok, over; float gone, p, toFull; };   // gone: % of the period passed; p: use over gone; toFull: seconds
+static Pace paceOf(float used, float rem, float total, float minGone) {
+  Pace k = {false, false, 0, 0, -1};
+  if (rem < 0 || used < 0) return k;
+  float el = total - rem;
+  k.gone = 100 * el / total;
+  if (k.gone < minGone || used <= 0) return k;
+  k.ok = true; k.p = used / k.gone;
+  k.toFull = used < 100 ? (100 - used) * el / used : 0;
+  k.over = k.p > 1.0f && used < 100 && k.toFull < rem;
+  return k;
+}
+static const float T5H = 5 * 3600.0f, TWK = 7 * 86400.0f;
+static Pace pace(int i) { return i == 0 ? paceOf(S.s5h, timeLeft(0), T5H, 5) : paceOf(S.wk, timeLeft(1), TWK, 3); }
+
+static void fmtLeft(char *b, size_t n, float s) {   // 4d 03h | 3:42:15 | 42:15
+  int t = (int)s;
+  if (t >= 86400) snprintf(b, n, "%dd %02dh", t / 86400, t % 86400 / 3600);
+  else if (t >= 3600) snprintf(b, n, "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60);
+  else snprintf(b, n, "%d:%02d", t / 60, t % 60);
+}
+static void fmtShort(char *b, size_t n, float s) {  // 4d 3h | 1h40m | 42m
+  int t = (int)s;
+  if (t >= 86400) snprintf(b, n, "%dd %dh", t / 86400, t % 86400 / 3600);
+  else if (t >= 3600) snprintf(b, n, "%dh%02dm", t / 3600, t % 3600 / 60);
+  else snprintf(b, n, "%dm", t / 60);
+}
+
 // The ticker: one row under the rings that rotates through what is behind their numbers, a fact at a time (fading in
 // and out, a thin line counting down to the next, a dot for each). Numbers the PC could not read leave their fact out;
 // usage numbers that stopped being fetched say so first, in amber, instead of looking current.
@@ -191,19 +230,31 @@ static int facts(Fact *f) {
   };
   if (S.age >= 30) snprintf(add("USAGE", col::AMBER).val, 52, "last fetched %dm ago, the numbers may be old", S.age);
   if (S.s5h >= 0) {
-    float p = pace5h();
-    uint16_t c = p > 1.4f ? col::CORAL : p > 1.0f ? col::AMBER : col::TEAL;
-    if (S.reset >= 0) {
+    Pace k = pace(0);
+    uint16_t c = k.p > 1.4f ? col::CORAL : k.p > 1.0f ? col::AMBER : col::TEAL;
+    if (timeLeft(0) >= 0) {
       Fact &x = add("5 HOURS", c);
-      int n2 = snprintf(x.val, 52, "%dh%02d left%s%s", S.reset / 60, S.reset % 60, S.endAt[0] ? ", ends " : "", S.endAt);
-      if (p >= 0) snprintf(x.val + n2, 52 - n2, ", %.1fx the pace", p);
+      char d[12], e[12];
+      fmtShort(d, sizeof d, timeLeft(0));
+      if (k.over) { fmtShort(e, sizeof e, k.toFull); snprintf(x.val, 52, "full in %s, %s before the window ends", e, d); x.c = col::CORAL; }
+      else {
+        int n2 = snprintf(x.val, 52, "%s left%s%s", d, S.endAt[0] ? ", ends " : "", S.endAt);
+        if (k.ok) snprintf(x.val + n2, 52 - n2, ", %.1fx the pace", k.p);
+      }
     } else strlcpy(add("5 HOURS", col::DIM).val, "no window open, it starts with your next prompt", 52);
   }
   if (S.wk >= 0) {
-    uint16_t c = S.proj >= 100 ? col::CORAL : S.proj >= 85 ? col::AMBER : col::TEAL;
+    Pace k = pace(1);
+    uint16_t c = k.over || S.proj >= 100 ? col::CORAL : S.proj >= 85 || k.p > 1.0f ? col::AMBER : col::TEAL;
     Fact &x = add("WEEK", c);
-    int n2 = S.wkAt[0] ? snprintf(x.val, 52, "resets %s", S.wkAt) : 0;
-    if (S.proj >= 0) snprintf(x.val + n2, 52 - n2, "%sheading for %d%%, %d %s pace", n2 ? ", " : "", S.proj, abs(S.plan), S.plan < 0 ? "under" : "over");
+    char d[12], e[12];
+    if (timeLeft(1) >= 0) fmtShort(d, sizeof d, timeLeft(1)); else d[0] = 0;
+    if (k.over) { fmtShort(e, sizeof e, k.toFull); snprintf(x.val, 52, "full in %s, %s before the reset", e, d); }
+    else {
+      int n2 = S.wkAt[0] ? snprintf(x.val, 52, "resets %s", S.wkAt) : 0;
+      if (d[0]) n2 += snprintf(x.val + n2, 52 - n2, "%s%s left", n2 ? ", " : "", d);
+      if (S.proj >= 0) snprintf(x.val + n2, 52 - n2, "%sheading for %d%%", n2 ? ", " : "", S.proj);
+    }
   }
   if (S.ctx >= 0 && S.win > 0) {
     Fact &x = add("CONTEXT", S.ctx >= 85 ? col::CORAL : S.ctx >= 70 ? col::AMBER : col::CLAUDE);
@@ -241,37 +292,58 @@ static void ticker(Spr &s, int ox, int oy, const Rect &r) {
   s.fillRect(r.x + 12 + ox, r.y + r.h - 3 + oy, (int)((r.w - 24) * ph / (float)FACT_MS), 1, mix(col::CARD, k.c, 0.6f));
 }
 
-// The 5-hour ring's pace: a tick on the ring where an even spend would be by now; when the arc is ahead of it (the
-// budget goes faster than the window passes) a ghost of coral dots chases from the arc's head to where it ends up, and
-// the ring's second line alternates the time left with the time to the limit. A countdown, its colon blinking.
-static void pace5hRing(Spr &s, int ox, int oy, int cx, int cy) {
-  float p = pace5h(), gone = (300 - S.reset) / 3.0f;
-  uint16_t c = p > 1.4f ? col::CORAL : p > 1.0f ? col::AMBER : col::CLAUDE;
+static uint16_t clockArc(float, void *c) { return *(uint16_t *)c; }
+
+static void clockRing(Spr &s, int ox, int oy, int cx, int cy, int i) {
+  float rem = timeLeft(i), total = i == 0 ? T5H : TWK;
+  if (rem < 0) return;
+  int segs = i == 0 ? 5 : 7;
+  float f = min(1.0f, rem / total);
+  uint16_t c = rem < 600 && i == 0 ? col::CORAL : rem < 3600 && i == 0 ? col::AMBER : rem < 86400 && i == 1 ? col::AMBER : col::TEAL;
+  static uint16_t cc[2];
+  cc[i] = mix(c, col::TEXT, 0.15f);
+  ring(s, ox, oy, cx, cy, RO + 7, RO + 3, f, mix(col::CARD, col::BG, 0.4f), col::BG, clockArc, &cc[i]);
+  for (int k = 1; k < segs; k++) {                  // the hours (days) apart
+    float a = (135 + 270.0f * k / segs) * 0.0174533f;
+    s.drawLine(cx + ox + cosf(a) * (RO + 2), cy + oy + sinf(a) * (RO + 2), cx + ox + cosf(a) * (RO + 8), cy + oy + sinf(a) * (RO + 8), col::BG);
+  }
+  float a = (135 + 270.0f * f) * 0.0174533f, r = RO + 5;       // the head: one pulse a second
+  float sp = frac(rem), x = cx + ox + cosf(a) * r, y = cy + oy + sinf(a) * r;
+  s.fillSmoothCircle(x, y, 2.2f, col::TEXT);
+  if (sp > 0.5f) s.drawCircle(x, y, 2.5f + (sp - 0.5f) * 8, mix(col::BG, c, 1 - (sp - 0.5f) * 2));
+}
+
+static void paceRing(Spr &s, int ox, int oy, int cx, int cy, int i) {
+  clockRing(s, ox, oy, cx, cy, i);
+  float used = i == 0 ? S.s5h : S.wk, rem = timeLeft(i);
+  Pace k = pace(i);
+  uint16_t c = k.p > 1.4f ? col::CORAL : k.p > 1.0f ? col::AMBER : i == 0 ? col::CLAUDE : col::TEAL;
   char b[24];
   auto at = [&](float pct, float r, float &x, float &y) {
     float a = (135 + pct * 2.7f) * 0.0174533f;
     x = cx + cosf(a) * r + ox; y = cy + sinf(a) * r + oy;
   };
   float x, y, x2, y2;
-  if (p >= 0) {
-    at(gone, RI - 3, x, y); at(gone, RO + 3, x2, y2);          // an even spend by now
+  if (k.ok) {
+    at(k.gone, RI - 2, x, y); at(k.gone, RO + 2, x2, y2);       // where an even spend would be by now
     s.drawLine(x, y, x2, y2, col::TEXT); s.drawLine(x + 1, y, x2 + 1, y2, col::TEXT);
-    if (p > 1.0f && S.s5h < 100) {                             // heading past the window's end: the ghost to where it ends up
-      float end = min(100.0f, S.s5h / gone * 100), head = sClaude[1].x;
+    if (k.p > 1.0f && used < 100) {                              // the ghost: from the head to where it ends up
+      float end = min(100.0f, used / k.gone * 100), head = sClaude[i + 1].x;
       for (float g = head + 4; g < end; g += 3.4f) {
-        float ph = frac((now / 900.0f) - (g - head) / 60.0f);  // a pulse running along the ghost, toward the limit
+        float ph = frac((now / 900.0f) - (g - head) / 60.0f);
         at(g, (RO + RI) / 2, x, y);
         s.fillSmoothCircle(x, y, 1.6f + 1.2f * (1 - ph), mix(col::CARD2, col::CORAL, 0.25f + 0.75f * (1 - ph)));
       }
     }
   }
-  bool full = p > 1.0f && S.s5h > 0 && S.s5h < 100;
-  int toFull = full ? (int)((100 - S.s5h) * (300 - S.reset) / (float)S.s5h + 0.5f) : 0;   // minutes to the limit at this pace
-  if (full && toFull < S.reset && (now / 3000) % 2) {
-    snprintf(b, sizeof b, "full in %d:%02d", toFull / 60, toFull % 60);
+  if (k.over && (now / 3000) % 2) {
+    char d[12];
+    fmtShort(d, sizeof d, k.toFull);
+    snprintf(b, sizeof b, "full %s", d);
     text(s, ox, oy, cx, cy + 16, b, &fonts::Font2, col::CORAL, middle_center);
   } else {
-    snprintf(b, sizeof b, (now / 500) % 2 ? "%d:%02d left" : "%d %02d left", S.reset / 60, S.reset % 60);
+    fmtLeft(b, sizeof b, rem);
+    if (rem < 86400 && (int)rem % 2) for (char *p = b; *p; p++) if (*p == ':') *p = ' ';   // the colons blink
     text(s, ox, oy, cx, cy + 16, b, &fonts::Font2, c, middle_center);
   }
 }
@@ -288,7 +360,8 @@ static void draw(Spr &s, int ox, int oy, const Rect &tile, int dx) {
     if (v[i] < 0) strcpy(b, "-"); else snprintf(b, sizeof b, "%d%%", (int)(sClaude[i].x + 0.5f));
     text(s, ox, oy, cx, cy - 8, b, &fonts::FreeSansBold18pt7b, col::TEXT, middle_center);
     text(s, ox, oy, cx, cy + 50, L[i], &fonts::FreeSansBold9pt7b, col::DIM, middle_center);
-    if (i == 1 && S.reset >= 0) pace5hRing(s, ox, oy, cx, cy);
+    if (i == 1 && S.s5h >= 0 && timeLeft(0) >= 0) paceRing(s, ox, oy, cx, cy, 0);
+    if (i == 2 && S.wk >= 0 && timeLeft(1) >= 0) paceRing(s, ox, oy, cx, cy, 1);
   }
   if (visible(CL_TICK, tile, dx)) ticker(s, ox, oy, {(int16_t)(CL_TICK.x + dx), CL_TICK.y, CL_TICK.w, CL_TICK.h});
   if (visible(CL_STAGE, tile, dx)) stage(s, ox, oy, {(int16_t)(CL_STAGE.x + dx), CL_STAGE.y, CL_STAGE.w, CL_STAGE.h});
@@ -299,7 +372,7 @@ static void regions(Regions &out) {
   for (int i = 0; i < 3; i++) h = mixHash(h, (uint32_t)(sClaude[i].x * 4));
   h = mixHash(h, S.reset); h = mixHash(h, S.tok); h = mixHash(h, S.proj); h = mixHash(h, S.plan); h = mixHash(h, S.age >= 30 ? S.age : 0);
   h = mixHash(h, strHash(S.mdl)); h = mixHash(h, strHash(S.endAt)); h = mixHash(h, strHash(S.wkAt));
-  out.add({8, 32, 464, 118}, mixHash(mixHash(h, S.s5h), S.reset >= 0 && pace5h() > 1.0f ? now / 60 : now / 500));
+  out.add({8, 32, 464, 118}, mixHash(mixHash(h, S.s5h), timeLeft(0) >= 0 || timeLeft(1) >= 0 ? now / 70 : now / 500));   // the clock rings pulse
   h = mixHash(S.age >= 30, S.s5h); h = mixHash(h, S.wk); h = mixHash(h, S.ctx); h = mixHash(h, S.nagents); h = mixHash(h, S.reset);
   out.add(CL_TICK, mixHash(h, now / 60));              // fades and counts down: about 16 frames a second
   // the stage moves all the time (the minis breathe even idle): about 25 frames a second

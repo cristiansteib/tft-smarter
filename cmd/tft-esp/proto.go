@@ -67,6 +67,8 @@ type claudeMsg struct {
 	Proj  int    `json:"proj"`            // the week's use projected to its end, % (-1: unknown)
 	Plan  int    `json:"plan"`            // points ahead (+) or behind (-) an even spread over the week
 	Age   int    `json:"age"`             // minutes since the usage numbers were fetched (-1: unknown)
+	RS    int    `json:"rs"`              // seconds until the 5-hour window ends (-1: none open): the board counts down from it
+	WS    int    `json:"ws"`              // seconds until the week resets (-1: unknown)
 }
 
 type slowMsg struct {

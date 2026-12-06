@@ -469,10 +469,13 @@ func TestClaudeOf(t *testing.T) {
 	if m.Tok != 177 || m.Win != 1000 || m.Model != "sonnet-5-5" || m.End == "" || m.WkAt == "" || m.Proj != 40 {
 		t.Fatalf("%+v", m)
 	}
+	if m.RS <= 0 || m.WS < 3*86400 { // seconds the board counts down from
+		t.Fatalf("rs=%d ws=%d", m.RS, m.WS)
+	}
 	if m.Plan != -30 { // 3.5 days left: half the week gone, 20% used
 		t.Fatalf("plan = %d, want -30", m.Plan)
 	}
-	if m := claudeOf(&sysstat.Claude{Wk: -1, S5hResetMin: -1}, now); m.End != "" || m.WkAt != "" {
+	if m := claudeOf(&sysstat.Claude{Wk: -1, S5hResetMin: -1}, now); m.End != "" || m.WkAt != "" || m.RS != -1 || m.WS != -1 {
 		t.Fatalf("no window, no week: %+v", m)
 	}
 }

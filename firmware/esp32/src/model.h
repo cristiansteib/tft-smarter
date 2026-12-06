@@ -44,7 +44,7 @@ struct Slow {
   int8_t ctx, s5h, wk; int16_t reset; bool busy;
   // the Claude screen's strip under the rings: tokens and window (thousands), the 5-hour window's end and the week's
   // reset (local clock text), the week projected to its end, points ahead of an even spread, age of the usage (minutes)
-  int16_t tok, win, proj, plan, age; char mdl[18], endAt[8], wkAt[12];
+  int16_t tok, win, proj, plan, age; int32_t rs, ws; uint32_t slowAt; char mdl[18], endAt[8], wkAt[12];
   Named top[MAX_TOP]; uint8_t ntop;
   Named mem[MAX_TOP]; uint8_t nmem;
   Named disks[MAX_TOP]; uint8_t ndisks;

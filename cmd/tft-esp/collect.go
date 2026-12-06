@@ -90,12 +90,14 @@ func atoi(s string) int {
 func claudeOf(c *sysstat.Claude, now time.Time) *claudeMsg {
 	m := &claudeMsg{Ctx: c.Ctx, S5h: c.S5h, Wk: c.Wk, Reset: c.S5hResetMin, Busy: c.Busy,
 		Tok: (c.CtxTok + 500) / 1000, Win: c.CtxWin / 1000, Model: strings.TrimPrefix(c.Model, "claude-"),
-		Proj: c.WkProj, Age: c.UsageAge}
+		Proj: c.WkProj, Age: c.UsageAge, RS: -1, WS: -1}
 	if !c.SessionResetAt.IsZero() {
+		m.RS = max(-1, int(c.SessionResetAt.Sub(now).Seconds()))
 		m.End = c.SessionResetAt.Local().Format("15:04")
 	}
 	if !c.WeeklyResetAt.IsZero() {
 		m.WkAt = c.WeeklyResetAt.Local().Format("Mon 15:04")
+		m.WS = max(-1, int(c.WeeklyResetAt.Sub(now).Seconds()))
 		if c.Wk >= 0 { // the week is the 7 days up to its reset: an even spread would have used this much by now
 			gone := 100 * (1 - float64(c.WeeklyResetAt.Sub(now))/float64(7*24*time.Hour))
 			m.Plan = int(float64(c.Wk) - min(100, max(0, gone)) + 0.5*sign(float64(c.Wk)-gone))
