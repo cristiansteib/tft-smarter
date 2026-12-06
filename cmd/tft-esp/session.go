@@ -136,6 +136,9 @@ func session(w wire, how string) error {
 			if err := send(hello); err != nil {
 				return err
 			}
+		case j := <-flashCh: // asked to flash: let go of the board
+			pending = j
+			return errFlash
 		case j := <-videoReq: // streams beside the metrics; the job answers when it is done
 			go func() {
 				st, err := streamVideo(j.opts, sendRaw)
@@ -270,6 +273,9 @@ func readBoard(w wire, resend chan<- struct{}) error {
 			bmu.Lock()
 			board.FW, board.Proto, board.FPS, board.Loops, board.Busy, board.Worst, board.Heap, board.Block, board.RSSI, board.Seen = m.FW, m.Proto, m.FPS, m.Loops, m.Busy, m.Worst, m.Heap, m.Block, m.RSSI, now
 			bmu.Unlock()
+			if lastUp < 0 && m.FW != "" {
+				autoFlash()
+			}
 			if lastUp < 0 || m.Up < lastUp { // first word from it, or it restarted (USB keeps the link through a reset)
 				select {
 				case resend <- struct{}{}:

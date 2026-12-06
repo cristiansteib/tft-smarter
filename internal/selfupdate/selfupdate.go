@@ -56,10 +56,17 @@ type Compat struct {
 	// FirmwareSince is the oldest release whose firmware is built from the same source as this one's: a board on
 	// that release or later already runs this firmware, and is not flashed again for a version string.
 	FirmwareSince string `json:"firmwareSince,omitempty"`
+	// ESPProto and ESPSince are the same for the ESP32: the protocol this release's tft-esp speaks, and the oldest
+	// release whose ESP32 firmware (firmware/esp32/src) is the same as this one's.
+	ESPProto int    `json:"espProto,omitempty"`
+	ESPSince string `json:"espSince,omitempty"`
 }
 
 // FirmwareAsset is the firmware a release ships, built for the Mega 2560.
 const FirmwareAsset = "firmware.hex"
+
+// ESPImageAsset is the ESP32's: the whole flash as one file (tools/esp32-image.py).
+const ESPImageAsset = "esp32.bin"
 
 // Asset is the raw binary of a program for this platform.
 func Asset(program string) string {

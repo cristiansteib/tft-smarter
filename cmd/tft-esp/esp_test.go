@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cristiansteib/tft-smarter/internal/notify"
+	"github.com/cristiansteib/tft-smarter/internal/selfupdate"
 	"github.com/cristiansteib/tft-smarter/internal/sysstat"
 )
 
@@ -189,7 +190,7 @@ func TestHandleContract(t *testing.T) {
 	if r := handleReq(notify.Request{Cmd: "pages"}); len(r.Data.([]notify.Page)) != 1 {
 		t.Fatalf("pages: %+v", r)
 	}
-	if r := handleReq(notify.Request{Cmd: "flash"}); r.Error != "unknown cmd" {
+	if r := handleReq(notify.Request{Cmd: "no-such-command"}); r.Error != "unknown cmd" {
 		t.Fatalf("tft-notify counts on this exact error to skip a daemon: %q", r.Error)
 	}
 }
@@ -435,5 +436,27 @@ func TestVideoNoticesLostPackets(t *testing.T) {
 	})
 	if err != nil || st.Lost == 0 || st.Updates < 10 || time.Since(start) > 3*time.Second {
 		t.Fatalf("stats %+v err %v in %s", st, err, time.Since(start))
+	}
+}
+
+func TestNeedFlash(t *testing.T) {
+	c := selfupdate.Compat{ESPSince: "0.18.0"}
+	for _, tc := range []struct {
+		fw    string
+		proto int
+		want  bool
+	}{
+		{"0.17.2", 1, true},          // from before the release's firmware change
+		{"0.18.0", 1, false},         // already has it
+		{"0.19.1", 1, false},         // newer
+		{"v0.18.0-3-gabc", 1, false}, // a build from source is never flashed over
+		{"0.19.0", 0, false},
+	} {
+		if got := needFlash(tc.fw, tc.proto, c); got != tc.want {
+			t.Errorf("needFlash(%q, %d) = %v, want %v", tc.fw, tc.proto, got, tc.want)
+		}
+	}
+	if needFlash("0.17.0", 1, selfupdate.Compat{}) {
+		t.Error("a release that does not say its firmware changed flashes nothing")
 	}
 }

@@ -207,7 +207,8 @@ func cmdFlash(port, hexPath string) error {
 		}
 		hexPath = abs
 	}
-	err := notify.CallTimeout(notify.Request{Cmd: "flash", Path: hexPath}, nil, 5*time.Minute)
+	// only this daemon: a .hex written to the ESP32 (which also answers "flash") would be nonsense
+	err := notify.CallDaemon("tft-monitor", notify.Request{Cmd: "flash", Path: hexPath}, nil, 5*time.Minute)
 	if err == nil {
 		fmt.Println("flashed (through the running tft-monitor)")
 		return nil

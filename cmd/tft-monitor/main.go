@@ -214,6 +214,7 @@ func main() {
 	portName := flag.String("port", "/dev/ttyACM0", "serial port of the Arduino")
 	hexPath := flag.String("hex", "", "flash: the firmware .hex to write (default: the firmware of this release)")
 	fwSince := flag.String("firmware-since", "", "compat: the oldest release with this firmware")
+	espSince := flag.String("esp-since", "", "compat: the oldest release with this ESP32 firmware")
 	autoUpd := flag.Bool("auto-update", true, "keep a released build on the latest release (also off with "+selfupdate.OptOutEnv+"=1)")
 	shared := flag.Bool("shared", true, "also take notices from other users of this machine (abstract socket "+notify.SharedSocket+")")
 	cmd := ""
@@ -242,7 +243,8 @@ func main() {
 		fmt.Println("tft-monitor", version.Get(), "- firmware protocols", version.MinProto, "to", version.Proto, "- api", version.API)
 		return
 	case "compat": // what the release pipeline publishes as compat.json
-		b, _ := json.Marshal(selfupdate.Compat{Proto: version.Proto, MinProto: version.MinProto, API: version.API, FirmwareSince: strings.TrimPrefix(*fwSince, "v")})
+		b, _ := json.Marshal(selfupdate.Compat{Proto: version.Proto, MinProto: version.MinProto, API: version.API, FirmwareSince: strings.TrimPrefix(*fwSince, "v"),
+			ESPProto: version.ESPProto, ESPSince: strings.TrimPrefix(*espSince, "v")})
 		fmt.Println(string(b))
 		return
 	case "flash":

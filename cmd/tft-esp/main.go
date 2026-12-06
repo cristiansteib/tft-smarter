@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cristiansteib/tft-smarter/internal/notify"
+	"github.com/cristiansteib/tft-smarter/internal/selfupdate"
 	"github.com/cristiansteib/tft-smarter/internal/service"
 	"github.com/cristiansteib/tft-smarter/internal/sysstat"
 	"github.com/cristiansteib/tft-smarter/internal/version"
@@ -39,6 +40,9 @@ func main() {
 	port := flag.String("port", "auto", "the board: auto (tft-esp.local over WiFi, else a USB ESP32), tcp://host[:7777], host[:port] or a serial device")
 	zones := flag.String("zones", zoneList, "the Clock screen's world page: up to 4 time zones, \"local\" is this machine's")
 	bright := flag.Int("bright", 0, "screen brightness 10-100 %, sent when the board connects (0 = leave it as the board has it)")
+	autoUpd := flag.Bool("auto-update", true, "keep a released build on the latest release, and its board on that release's firmware (also off with "+selfupdate.OptOutEnv+"=1)")
+	full := flag.Bool("full", false, "flash: also write the bootloader and the partition table (a blank board)")
+	binPath := flag.String("bin", "", "flash: an image to write (PlatformIO's firmware.bin, or a release's esp32.bin); default: this release's firmware")
 	shared := flag.Bool("shared", true, "also take notices from other users of this machine (abstract socket @tft-esp)")
 	cmd := ""
 	if len(os.Args) > 1 && os.Args[1] != "" && os.Args[1][0] != '-' {
@@ -76,6 +80,23 @@ func main() {
 		default:
 			log.Fatal("usage: tft-esp feed [install|uninstall]")
 		}
+		return
+	case "flash":
+		flashPort = serialTarget(*port)
+		if err := cmdFlash(*binPath, *full); err != nil {
+			log.Fatal(err)
+		}
+		return
+	case "self-update":
+		to, err := updateSelf()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if to == "" {
+			fmt.Println(updateState().Status)
+			return
+		}
+		fmt.Println("updated to", to, "- restart the service to run it: systemctl --user restart tft-esp")
 		return
 	case "version":
 		fmt.Println("tft-esp", version.Get(), "- board protocol", boardProto)
@@ -124,9 +145,12 @@ func main() {
 		return
 	case "":
 	default:
-		log.Fatalf("unknown command %q (use: install, uninstall, feed, status, screen, pin, bright, touch, shot, video, version)", cmd)
+		log.Fatalf("unknown command %q (use: install, uninstall, flash, self-update, feed, status, screen, pin, bright, touch, shot, video, version)", cmd)
 	}
 
+	closeInheritedTTYs()
+	flashPort = serialTarget(*port)
+	autoUpdate(*autoUpd)
 	slowC, gpuR, aiR = sysstat.StartCollectors(), sysstat.StartGPU(), sysstat.StartAI()
 	startBright, zoneList = *bright, *zones
 	listen(*shared)
@@ -138,13 +162,16 @@ func main() {
 			err = session(w, how)
 			w.Close()
 		}
+		if runFlash() { // asked to flash: the link is closed now
+			continue
+		}
 		log.Printf("link: %v - retrying", err)
-		time.Sleep(2 * time.Second)
+		idle(2 * time.Second)
 	}
 }
 
 // boardProto is the version of the board protocol this agent speaks.
-const boardProto = 1
+const boardProto = version.ESPProto
 
 // videoCmd: tft-esp video [--fps N] [--width W] [--q Q] [--delta] [--kbps K] [--secs S] SOURCE (a file, a URL, or "test").
 func videoCmd(args []string) {
@@ -178,4 +205,12 @@ func videoCmd(args []string) {
 		st.Frames, st.Read, st.Seconds, st.FPS, st.Skipped, st.Refused, st.Lost, st.Failed)
 	fmt.Printf("%d updates of %.0f tiles, %.2f KB each; link %.0f KB/s; an update arrives in %.0f ms, is drawn in %.0f ms, answered after %.0f ms\n",
 		st.Updates, st.Tiles, st.KBPerFrame, st.LinkKBps, st.RxMs, st.DecodeMs, st.SendMs)
+}
+
+// serialTarget is the -port when it names a serial device (the one a flash goes to), else "" (look for the board).
+func serialTarget(port string) string {
+	if kind, addr := target(port); kind == "serial" {
+		return addr
+	}
+	return ""
 }

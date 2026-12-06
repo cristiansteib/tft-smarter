@@ -105,6 +105,32 @@ Updates work the way they do in multiversectl:
 - The monitor updates itself. A released build checks a couple of minutes after it starts, then every 6 h, replaces its own binary and restarts in place, then flashes the board if that release's firmware is needed (see below). It skips a release that would need new firmware over a build from source.
 - In a terminal, tft-notify says when a release is out. The check runs in the background at most every 6 h and never with `--json`, so it costs agents nothing. `TFT_NO_UPDATE_CHECK=1` turns all of it off. Builds from source (`dev`) never update.
 
+### The ESP32 screen: install, flash, update
+
+`tft-esp` is the ESP32's agent (the Mega's is `tft-monitor`). One line installs it from the latest release as a systemd user service, next to `tft-notify` when there is none yet:
+
+```
+curl -fsSL https://raw.githubusercontent.com/cristiansteib/tft-smarter/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/cristiansteib/tft-smarter/main/install.sh | sh -s -- --flash   # a new board: also write its firmware
+./install.sh --local [--flash]        # from a clone: builds from source (mise run esp-install); never self-updates
+./install.sh --uninstall
+```
+
+Downloads are checked against the release's `checksums.txt` (and its cosign signature when `cosign` is installed). Everything lives in `$HOME`, no root. `--monitor --port /dev/serial/by-id/...` installs the Mega's `tft-monitor` too.
+
+**Updates.** A released `tft-esp` looks for a release two minutes after it starts and then every 6 h, replaces its own binary and restarts in place. As soon as the board says hello it compares the firmware it runs with the release's (`compat.json`: `espSince` is the oldest release with the same `firmware/esp32/src`; `espProto` the board protocol) and, when the board is behind, flashes `esp32.bin` itself (about 35 s, with a notice on screen). It never flashes over a build from source (what you are working on), and a build from source never updates. `tft-esp self-update` does it now, `tft-esp status` shows the last look, `TFT_NO_UPDATE_CHECK=1` or `-auto-update=false` turns it off.
+
+**Flashing by hand** (`internal/espflash`: the ESP32 ROM bootloader's protocol over the USB cable, no esptool or PlatformIO needed; images go out compressed and are checked against the chip's own MD5):
+
+```
+tft-esp flash                 # this release's firmware (the application only: the WiFi settings in flash stay)
+tft-esp flash -full           # a blank board: also the bootloader and the partition table
+tft-esp flash -bin FILE       # firmware.bin from PlatformIO, or a release's esp32.bin
+mise run esp32-flash          # build the firmware here and flash it
+```
+
+The running `tft-esp` owns the USB port, so it does the flashing (it lets go of the board and reconnects); without one the command goes straight to the port. WiFi is not enough: the ROM bootloader only speaks serial.
+
 ## Versions and compatibility
 
 Three parts have to match: the firmware, `tft-monitor` and its clients (`tft-notify`, the desktop app). Their contract is in `internal/version`:

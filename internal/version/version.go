@@ -19,6 +19,10 @@ const (
 	Proto    = 2 // 2: frameGeo, the notice layout
 	MinProto = 2
 	API      = 1
+
+	// ESPProto is the ESP32 board protocol (firmware/esp32/PROTOCOL.md): tft-esp and the board's firmware are one
+	// release apart at most, and bump this together when a message changes incompatibly.
+	ESPProto = 1
 )
 
 // Version is set by the release build (-ldflags -X); empty in a build from source.

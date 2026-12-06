@@ -2,7 +2,7 @@ version: 2
 
 project_name: tft-smarter
 
-# firmware.hex is the board's firmware, which tft-monitor flashes itself; compat.json says which firmware protocols
+# firmware.hex is the Mega's firmware, which tft-monitor flashes itself, and esp32.bin the ESP32's (tft-esp does); compat.json says which firmware protocols
 # this release's tft-monitor drives and since which release the firmware is the same (tools/release-assets.sh).
 before:
   hooks:
@@ -55,6 +55,7 @@ checksum:
   extra_files:
     - glob: build/compat.json
     - glob: build/firmware.hex
+    - glob: build/esp32.bin
 
 # Every download is checked against checksums.txt; signing that list (keyless, tied to this repository's
 # workflow) is what makes the check mean something:
@@ -84,6 +85,7 @@ release:
   extra_files:
     - glob: build/compat.json
     - glob: build/firmware.hex
+    - glob: build/esp32.bin
 
 changelog:
   disable: true

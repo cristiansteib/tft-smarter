@@ -181,8 +181,22 @@ func handle(r espRequest) ctlResp {
 			return ctlResp{Error: shotErr(err).Error()}
 		}
 		return ctlResp{OK: true, Data: d}
+	case "flash": // Path: an image ("" = this release's firmware), ID "full": the bootloader and partitions too
+		if err := flashFile(r.Path, r.ID == "full"); err != nil {
+			return ctlResp{Error: err.Error()}
+		}
+		return ctlResp{OK: true}
+	case "update": // look for a release now; a newer one is installed and run
+		to, err := updateSelf()
+		if err != nil {
+			return ctlResp{Error: err.Error()}
+		}
+		if to != "" {
+			go func() { time.Sleep(300 * time.Millisecond); restart() }() // after this reply is out
+		}
+		return ctlResp{OK: true, Data: map[string]any{"updated": to, "status": updateState().Status}}
 	case "state":
-		return ctlResp{OK: true, Data: map[string]any{"board": boardNow(), "agent": version.Get(), "hooked": hookedNow()}}
+		return ctlResp{OK: true, Data: map[string]any{"board": boardNow(), "agent": version.Get(), "hooked": hookedNow(), "update": updateState(), "flashing": flashProgress()}}
 	case "version":
 		return ctlResp{OK: true, Data: map[string]any{"daemon": "tft-esp", "monitor": version.Get(), "version": version.Get(), "protocol": boardProto, "api": version.API}}
 	}
