@@ -353,20 +353,29 @@ static uint16_t clockArc(float, void *c) { return *(uint16_t *)c; }
 static void clockRing(Spr &s, int ox, int oy, int cx, int cy, int i) {
   float rem = timeLeft(i), total = i == 0 ? T5H : TWK;
   if (rem < 0) return;
-  int segs = i == 0 ? 5 : 7;
-  float f = min(1.0f, rem / total);
+  const int N = i == 0 ? 20 : 14;                   // a dash is 15 minutes of the 5 hours, 12 hours of the week
+  float e = 1 - min(1.0f, rem / total) , pos = e * N;
+  int cur = min(N - 1, (int)pos);
   uint16_t c = rem < 600 && i == 0 ? col::CORAL : rem < 3600 && i == 0 ? col::AMBER : rem < 86400 && i == 1 ? col::AMBER : col::TEAL;
-  static uint16_t cc[2];
-  cc[i] = mix(c, col::TEXT, 0.15f);
-  ring(s, ox, oy, cx, cy, RO + 7, RO + 3, f, mix(col::CARD, col::BG, 0.4f), col::BG, clockArc, &cc[i]);
-  for (int k = 1; k < segs; k++) {                  // the hours (days) apart
-    float a = (135 + 270.0f * k / segs) * 0.0174533f;
-    s.drawLine(cx + ox + cosf(a) * (RO + 2), cy + oy + sinf(a) * (RO + 2), cx + ox + cosf(a) * (RO + 8), cy + oy + sinf(a) * (RO + 8), col::BG);
+  const float R = RO + 5, GAP = 1.6f, K = 0.0174533f;
+  auto pt = [&](float deg, float &x, float &y) { x = cx + ox + cosf((135 + deg) * K) * R; y = cy + oy + sinf((135 + deg) * K) * R; };
+  float x0, y0, x1, y1, w = 270.0f / N;
+  for (int k = 0; k < N; k++) {
+    float a0 = k * w + GAP, a1 = (k + 1) * w - GAP;
+    if (k < cur) {                                  // time that has passed: the dash rests, a small dim dot
+      pt((a0 + a1) / 2, x0, y0);
+      s.fillSmoothCircle(x0, y0, 1.2f, mix(col::CARD, col::DIM, 0.45f));
+      continue;
+    }
+    uint16_t dc = c;
+    if (k == cur) {                                 // the one running: what is left of it, shrinking, breathing
+      a0 = max(a0, pos * w);
+      dc = mix(c, col::TEXT, 0.35f + 0.35f * wave((float)now, 1000));
+      if (a1 - a0 < 1.5f) a0 = a1 - 1.5f;
+    }
+    pt(a0, x0, y0); pt(a1, x1, y1);
+    s.drawWideLine(x0, y0, x1, y1, k == cur ? 2.4f : 2.0f, dc);
   }
-  float a = (135 + 270.0f * f) * 0.0174533f, r = RO + 5;       // the head: one pulse a second
-  float sp = frac(rem), x = cx + ox + cosf(a) * r, y = cy + oy + sinf(a) * r;
-  s.fillSmoothCircle(x, y, 2.2f, col::TEXT);
-  if (sp > 0.5f) s.drawCircle(x, y, 2.5f + (sp - 0.5f) * 8, mix(col::BG, c, 1 - (sp - 0.5f) * 2));
 }
 
 static void paceRing(Spr &s, int ox, int oy, int cx, int cy, int i) {
@@ -381,8 +390,6 @@ static void paceRing(Spr &s, int ox, int oy, int cx, int cy, int i) {
   };
   float x, y, x2, y2;
   if (k.ok) {
-    at(k.gone, RI - 2, x, y); at(k.gone, RO + 2, x2, y2);       // where an even spend would be by now
-    s.drawLine(x, y, x2, y2, col::TEXT); s.drawLine(x + 1, y, x2 + 1, y2, col::TEXT);
     if (k.p > 1.0f && used < 100) {                              // the ghost: from the head to where it ends up
       float end = min(100.0f, used / k.gone * 100), head = sClaude[i + 1].x;
       for (float g = head + 4; g < end; g += 3.4f) {
