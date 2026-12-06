@@ -24,10 +24,10 @@ func TestAILine(t *testing.T) {
 		t.Fatalf("eval: %+v", ai)
 	}
 	for l, want := range map[string]bool{
-		`[GIN] 2026/11/29 - 00:07:08 | 200 |     7m0s |      172.30.5.1 | POST     "/api/chat"`:    true,
+		`[GIN] 2026/11/29 - 00:07:08 | 200 |     7m0s |      172.30.5.1 | POST     "/api/chat"`:         true,
 		`[GIN] 2026/11/29 - 00:07:08 | 200 |   1.2s |      127.0.0.1 | POST     "/v1/chat/completions"`: true,
-		`[GIN] 2026/11/29 - 00:08:45 | 200 |  65.352µs |      172.30.5.1 | GET      "/api/ps"`:     false,
-		`[GIN] 2026/11/29 - 00:08:45 | 200 |  65.352µs |      172.30.5.1 | POST     "/api/show"`:   false,
+		`[GIN] 2026/11/29 - 00:08:45 | 200 |  65.352µs |      172.30.5.1 | GET      "/api/ps"`:          false,
+		`[GIN] 2026/11/29 - 00:08:45 | 200 |  65.352µs |      172.30.5.1 | POST     "/api/show"`:        false,
 	} {
 		if isRequest(l) != want {
 			t.Errorf("isRequest(%q) = %v", l, !want)
