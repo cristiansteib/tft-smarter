@@ -238,11 +238,12 @@ var remoteCtx = struct {
 }{m: map[string]remoteEntry{}}
 
 type remoteEntry struct {
-	tok, win int
-	at       time.Time
-	busy     bool
+	tok, win, peak int
+	at             time.Time
+	busy, ok       bool
 }
 
+// remoteContext: win is -1 while the first read is still on its way (the board shows it loading), 0 when it failed.
 func remoteContext(machine string, pid int) (tok, win int) {
 	key := machine + "/" + strconv.Itoa(pid)
 	remoteCtx.Lock()
@@ -255,14 +256,20 @@ func remoteContext(machine string, pid int) (tok, win int) {
 			model, used := fetchRemoteUsage(machine, pid)
 			remoteCtx.Lock()
 			defer remoteCtx.Unlock()
-			n := remoteEntry{at: time.Now(), tok: used, win: 0}
+			n := remoteCtx.m[key]
+			n.busy, n.at = false, time.Now()
 			if model != "" {
-				n.win = ctxWindow(model)
-			} else if old := remoteCtx.m[key]; old.win > 0 { // a failed read keeps the last answer
-				n.tok, n.win = old.tok, old.win
+				n.ok, n.tok, n.peak = true, used, max(n.peak, used)
+				n.win = ctxWindow(model, n.peak)
 			}
 			remoteCtx.m[key] = n
 		}()
+	}
+	if !e.ok {
+		if e.busy || e.at.IsZero() {
+			return 0, -1
+		}
+		return 0, 0
 	}
 	return e.tok, e.win
 }

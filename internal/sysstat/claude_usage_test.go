@@ -43,3 +43,20 @@ func TestUsageWindowEnded(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+func TestCtxWindow(t *testing.T) {
+	cases := []struct {
+		model string
+		peak  int
+		want  int
+	}{
+		{"claude-sonnet-5-5", 169_000, 200_000},   // nothing says 1M until it holds more than 200k
+		{"claude-sonnet-5-5", 969_000, 1_000_000}, // then it is the 1M variant
+		{"claude-haiku-4-5", 300_000, 200_000},    // models that never had it
+	}
+	for _, c := range cases {
+		if got := ctxWindow(c.model, c.peak); got != c.want {
+			t.Errorf("ctxWindow(%s, %d) = %d, want %d", c.model, c.peak, got, c.want)
+		}
+	}
+}

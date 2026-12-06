@@ -32,11 +32,13 @@ var (
 	oldModel = regexp.MustCompile(`claude-3|haiku-4-5|(opus|sonnet)-4-[015]\b|-20\d{6}$`)
 )
 
-func ctxWindow(model string) int {
-	if oldModel.MatchString(model) {
-		return 200_000
+// ctxWindow is the window a session runs in. The transcript does not say whether it runs the 1M variant of a model, so
+// a session counts as 1M once it has held more than 200k tokens (peak): below that, the 200k everyone has by default.
+func ctxWindow(model string, peak int) int {
+	if !oldModel.MatchString(model) && peak > 200_000 {
+		return 1_000_000
 	}
-	return 1_000_000
+	return 200_000
 }
 
 type session struct {
@@ -83,29 +85,32 @@ type usageEntry struct {
 	mod   time.Time
 	model string
 	used  int
+	peak  int // the most tokens seen in this session
 }
 
-// lastUsage reads the tail of a transcript and returns the model and tokens of the last assistant turn.
-func lastUsage(path string) (string, int) {
+// lastUsage reads the tail of a transcript and returns the model, tokens and window of the last assistant turn.
+func lastUsage(path string) (string, int, int) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", 0
+		return "", 0, 0
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	usageCache.Lock()
 	defer usageCache.Unlock()
-	if e, ok := usageCache.m[path]; ok && err == nil && e.size == st.Size() && e.mod.Equal(st.ModTime()) {
-		return e.model, e.used
+	old, known := usageCache.m[path]
+	if known && err == nil && old.size == st.Size() && old.mod.Equal(st.ModTime()) {
+		return old.model, old.used, ctxWindow(old.model, old.peak)
 	}
 	model, used := scanUsage(f, st, err)
+	peak := max(used, old.peak)
 	if err == nil {
 		if len(usageCache.m) > 64 { // sessions come and go: start over rather than grow
 			usageCache.m = map[string]usageEntry{}
 		}
-		usageCache.m[path] = usageEntry{st.Size(), st.ModTime(), model, used}
+		usageCache.m[path] = usageEntry{st.Size(), st.ModTime(), model, used, peak}
 	}
-	return model, used
+	return model, used, ctxWindow(model, peak)
 }
 
 func scanUsage(f *os.File, st os.FileInfo, statErr error) (string, int) {
@@ -153,8 +158,8 @@ func ClaudeStats() Claude {
 	c.Sessions = live
 	if s != nil {
 		path := home + "/.claude/projects/" + slugRe.ReplaceAllString(s.Cwd, "-") + "/" + s.SessionID + ".jsonl"
-		if model, used := lastUsage(path); model != "" {
-			c.CtxTok, c.CtxWin, c.Model = used, ctxWindow(model), model
+		if model, used, win := lastUsage(path); model != "" {
+			c.CtxTok, c.CtxWin, c.Model = used, win, model
 			c.Ctx = min(100, int(100*float64(used)/float64(c.CtxWin)+0.5))
 			if s.Status == "busy" {
 				c.Busy = 1
@@ -238,8 +243,8 @@ func ClaudeAgents() []Agent {
 			continue
 		}
 		a := Agent{ID: s.SessionID, Project: filepath.Base(s.Cwd), State: s.Status, Updated: time.UnixMilli(s.UpdatedAt), Pid: s.Pid}
-		if model, used := lastUsage(home + "/.claude/projects/" + slugRe.ReplaceAllString(s.Cwd, "-") + "/" + s.SessionID + ".jsonl"); model != "" {
-			a.CtxTok, a.CtxWin = used, ctxWindow(model)
+		if model, used, win := lastUsage(home + "/.claude/projects/" + slugRe.ReplaceAllString(s.Cwd, "-") + "/" + s.SessionID + ".jsonl"); model != "" {
+			a.CtxTok, a.CtxWin = used, win
 		}
 		switch a.State {
 		case "busy", "shell", "waiting", "idle":

@@ -207,7 +207,7 @@ func (m machineCtx) agentList(now time.Time) []agentMsg {
 		out = append(out, agentMsg{
 			ID: clip(a.User+id, 8), Name: clip(ascii(name), 18), Busy: st == agentBusy || st == agentShell, St: st,
 			For:  min(max(0, int(now.Sub(a.Since).Seconds())), 65535),
-			Kind: clip(a.Kind, 11), Ti: clip(ascii(a.Title), 31), Tok: (a.CtxTok + 500) / 1000, Win: a.CtxWin / 1000,
+			Kind: clip(a.Kind, 11), Ti: clip(ascii(a.Title), 31), Tok: (a.CtxTok + 500) / 1000, Win: winK(a.CtxWin),
 		})
 	}
 	return out
@@ -316,4 +316,12 @@ func feedLoop() {
 		warned = err != nil
 		time.Sleep(feedEvery)
 	}
+}
+
+// winK is a context window as the board takes it, in thousands: -1 stays -1 (still being read).
+func winK(w int) int {
+	if w < 0 {
+		return -1
+	}
+	return w / 1000
 }

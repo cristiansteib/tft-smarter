@@ -130,7 +130,8 @@ struct CtxView { int pct, tok, win, who; };        // who: the touched session's
 static CtxView ctxView() {
   int w = selIdx();
   if (w >= 0) {                                    // its own, or nothing: never the newest session's under its name
-    if (S.agents[w].win <= 0) return {-1, 0, 0, w};
+    if (S.agents[w].win < 0) return {-2, 0, 0, w};   // still being read (an agent on another machine)
+    if (S.agents[w].win == 0) return {-1, 0, 0, w};
     return {min(100, (S.agents[w].tok * 100 + S.agents[w].win / 2) / S.agents[w].win), S.agents[w].tok, S.agents[w].win, w};
   }
   return {S.ctx, S.tok, S.win, -1};
@@ -200,13 +201,21 @@ static void stage(Spr &s, int ox, int oy, const Rect &q) {
 // The context as /context draws it: a field of cells, each a share of the window. Used ones are filled (peach to coral
 // as it fills, the newest breathing, a glint running over them), free ones are corner brackets, and the last ones, where
 // Claude Code starts compacting, carry a cross.
-static void ctxGrid(Spr &s, int ox, int oy, int cx, const CtxView &v, float pct) {
-  const int COLS = 10, ROWS = 5, N = COLS * ROWS, P = 14, X0 = cx - COLS * P / 2, Y0 = 62, FULL = N * 85 / 100;
+static void ctxGrid(Spr &s, int ox, int oy, int cx, float pct, bool loading) {
+  const int COLS = 10, ROWS = 5, N = COLS * ROWS, P = 14, X0 = cx - COLS * P / 2, Y0 = 62, FULL = N * 92 / 100;
   float used = pct * N / 100;
   int whole = (int)used;
   float glint = fmodf(now / 55.0f, N + 24) - 6;
   for (int k = 0; k < N; k++) {
     int x = X0 + (k % COLS) * P + 2 + ox, y = Y0 + (k / COLS) * P + 2 + oy;
+    if (loading) {                                    // a wave of light over the empty field, row after row
+      float d = fabsf(fmodf(now / 45.0f, N + 12) - 6 - k);
+      float g = d < 5 ? 1 - d / 5 : 0;
+      uint16_t c = mix(mix(col::CARD, col::DIM, 0.5f), col::CLAUDE, g);
+      s.fillRect(x + 1, y + 1, 8, 8, mix(col::CARD, col::CLAUDE, g * 0.8f));
+      s.drawRect(x, y, 10, 10, c);
+      continue;
+    }
     if (k < whole || (k == whole && used - whole > 0.05f)) {
       float part = k < whole ? 1 : used - whole;
       uint16_t c = claudeArc((k + 0.5f) / N, nullptr);
@@ -405,9 +414,16 @@ static void draw(Spr &s, int ox, int oy, const Rect &tile, int dx) {
     int cx = GX[i] + dx, cy = RY;
     if (i == 0) {                                  // the context: cells, not a ring
       CtxView v = ctxView();
-      if (v.pct < 0) { text(s, ox, oy, cx, cy - 8, "-", &fonts::FreeSansBold18pt7b, col::TEXT, middle_center); }
+      if (v.pct == -2) {                           // loading: dots count up in the header
+        ctxGrid(s, ox, oy, cx, 0, true);
+        static const char *D[4] = {"reading", "reading.", "reading..", "reading..."};
+        text(s, ox, oy, cx - 70, 44, D[(now / 350) % 4], &fonts::FreeSansBold9pt7b, col::CLAUDE, middle_left);
+      } else if (v.pct < 0) {
+        ctxGrid(s, ox, oy, cx, 0, false);
+        text(s, ox, oy, cx - 70, 44, "no data", &fonts::FreeSansBold9pt7b, col::DIM, middle_left);
+      }
       else {
-        ctxGrid(s, ox, oy, cx, v, sClaude[0].x);
+        ctxGrid(s, ox, oy, cx, sClaude[0].x, false);
         snprintf(b, sizeof b, "%d%%", (int)(sClaude[0].x + 0.5f));
         text(s, ox, oy, cx - 70, 44, b, &fonts::FreeSansBold12pt7b, col::TEXT, middle_left);
         if (v.win > 0) {
