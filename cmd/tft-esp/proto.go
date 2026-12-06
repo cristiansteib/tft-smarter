@@ -138,6 +138,7 @@ type agentMsg struct {
 	Kind string `json:"k,omitempty"`   // claude-code, codex, opencode, devin...
 	Ti   string `json:"ti,omitempty"`  // what it is doing (its terminal's title)
 	Tok  int    `json:"tok,omitempty"` // the tokens in its context, thousands
+	Sub  int    `json:"sub,omitempty"` // subagents it has running
 	Win  int    `json:"win,omitempty"` // its model's window, thousands (0: unknown, -1: still being read)
 }
 

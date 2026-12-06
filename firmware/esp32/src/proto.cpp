@@ -112,7 +112,7 @@ static void readSlow(JsonDocument &doc) {
     copyStr(s.agents[s.nagents].id, sizeof s.agents[0].id, e["id"]); copyStr(s.agents[s.nagents].name, sizeof s.agents[0].name, e["n"]);
     s.agents[s.nagents].st = e["st"] | ((e["b"] | false) ? (int)AG_BUSY : (int)AG_IDLE);   // "b": an older tft-esp
     s.agents[s.nagents].secs = e["for"] | 0;
-    s.agents[s.nagents].tok = e["tok"] | 0; s.agents[s.nagents].win = e["win"] | 0;
+    s.agents[s.nagents].tok = e["tok"] | 0; s.agents[s.nagents].win = e["win"] | 0; s.agents[s.nagents].sub = e["sub"] | 0;
     copyStr(s.agents[s.nagents].kind, sizeof s.agents[0].kind, e["k"]); copyStr(s.agents[s.nagents].title, sizeof s.agents[0].title, e["ti"]);
     s.nagents++;
   }

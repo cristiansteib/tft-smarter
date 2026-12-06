@@ -222,6 +222,20 @@ type Agent struct {
 	Pid     int
 	// the context its last turn filled (tokens) and the model's window, 0 when unknown
 	CtxTok, CtxWin int
+	Subs           int // subagents it has running (their transcripts written to in the last 45 s)
+}
+
+// subagentsRunning counts a session's subagents that are working: each writes its own transcript under
+// projects/<cwd>/<session>/subagents while it runs.
+func subagentsRunning(dir string) int {
+	files, _ := filepath.Glob(dir + "/subagents/agent-*.jsonl")
+	n := 0
+	for _, f := range files {
+		if st, err := os.Stat(f); err == nil && time.Since(st.ModTime()) < 45*time.Second {
+			n++
+		}
+	}
+	return n
 }
 
 // ClaudeAgents lists the live Claude Code sessions (their process still runs), in the order of their ids, so each
@@ -246,6 +260,7 @@ func ClaudeAgents() []Agent {
 		if model, used, win := lastUsage(home + "/.claude/projects/" + slugRe.ReplaceAllString(s.Cwd, "-") + "/" + s.SessionID + ".jsonl"); model != "" {
 			a.CtxTok, a.CtxWin = used, win
 		}
+		a.Subs = subagentsRunning(home + "/.claude/projects/" + slugRe.ReplaceAllString(s.Cwd, "-") + "/" + s.SessionID)
 		switch a.State {
 		case "busy", "shell", "waiting", "idle":
 		default: // an older Claude Code, or a state it learnt since

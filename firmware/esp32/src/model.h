@@ -39,7 +39,7 @@ struct Slow {
   char user[12];                        // who sits at the machine ("" unknown)
   // live Claude Code sessions: st is AG_IDLE (its turn ended), AG_BUSY (a turn runs), AG_SHELL (a background command
   // runs), AG_WAIT (it asks the user something); secs, how long it has been so; kind: claude-code, codex...
-  struct { char id[10], name[20], kind[12], title[32]; uint8_t st; uint16_t secs; int16_t tok, win; } agents[8]; uint8_t nagents;
+  struct { char id[10], name[20], kind[12], title[32]; uint8_t st; uint16_t secs; int16_t tok, win; uint8_t sub; } agents[8]; uint8_t nagents;
   struct { char city[20], cc[3]; int32_t off; } zones[4]; uint8_t nzones;   // the Clock's world page (off: s ahead of local)
   int8_t ctx, s5h, wk; int16_t reset; bool busy;
   // the Claude screen's strip under the rings: tokens and window (thousands), the 5-hour window's end and the week's

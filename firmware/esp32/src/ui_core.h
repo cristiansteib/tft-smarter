@@ -77,6 +77,8 @@ uint32_t netSig(int w);
 struct Cfg { uint8_t idle, rotate, chart, fps, follow; };   // follow: show Local AI after it writes a while
 extern Cfg cfg;
 void cfgLoad();
+int savedScreen();                     // the screen that was open before the restart (-1: none)
+void rememberScreen(int sc, int builtin);
 void saveCfg();
 uint32_t chartMs();                     // the time the charts span
 const char *chartLabel();

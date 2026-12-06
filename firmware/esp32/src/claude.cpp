@@ -137,9 +137,36 @@ static CtxView ctxView() {
   return {S.ctx, S.tok, S.win, -1};
 }
 
-// the stage: Claude itself on the left, a little one for every session running on this machine (in its colour,
-// wandering and typing while a turn runs, still and typing slowly while a background command runs, a hand up while it
-// waits for the user, standing between turns, asleep once idle a while)
+// Where each session stands on the stage. Up to 4: a row of big ones. Up to 6: a row where the sleeping ones take less
+// room (and stand smaller), so the others keep theirs. More: a grid of four columns and two rows, smaller.
+struct Slot { int16_t x, feet, w; uint8_t u; };
+static void layout(Slot *sl, int n, const Rect &q) {
+  const int X0 = q.x + 124, W = q.w - 124 - 8;
+  if (n >= 7) {
+    int cw = W / 4;
+    for (int i = 0; i < n; i++) sl[i] = {(int16_t)(X0 + (i % 4) * cw + cw / 2), (int16_t)(q.y + (i / 4 ? 92 : 36)), (int16_t)cw, 2};
+    return;
+  }
+  float tot = 0;
+  for (int i = 0; i < n; i++) tot += agentMood(i) == Mood::Sleepy && n > 2 ? 0.7f : 1.0f;
+  float unit = min(W / max(tot, 1.0f), 90.0f), x = X0 + (W - unit * tot) / 2;
+  for (int i = 0; i < n; i++) {
+    bool sleep = agentMood(i) == Mood::Sleepy && n > 2;
+    float w = unit * (sleep ? 0.7f : 1.0f);
+    sl[i] = {(int16_t)(x + w / 2), (int16_t)(q.y + 76), (int16_t)w, (uint8_t)(unit >= 54 && !(sleep && n > 4) ? 3 : 2)};
+    x += w;
+  }
+}
+
+static int slotAt(int x, int cy, const Rect &q) {   // the session under a touch (-1: none)
+  Slot sl[8];
+  int n = min((int)S.nagents, 8);
+  layout(sl, n, q);
+  for (int i = 0; i < n; i++)
+    if (abs(x - sl[i].x) <= sl[i].w / 2 && cy >= sl[i].feet - 36 && cy <= sl[i].feet + 30) return i;
+  return -1;
+}
+
 static void stage(Spr &s, int ox, int oy, const Rect &q) {
   card(s, ox, oy, q);
   updateMood();
@@ -153,50 +180,59 @@ static void stage(Spr &s, int ox, int oy, const Rect &q) {
   }
   uint16_t wc = shownMood == Mood::Sleepy ? col::DIM : shownMood == Mood::Waiting ? (urgent ? col::CORAL : col::AMBER) : col::CLAUDE;
   text(s, ox, oy, lx, q.y + 104, shownWhy, &fonts::Font2, wc, middle_center);
-  int sx = q.x + 124, slot = (q.w - 124 - 8) / 6;
   if (!S.nagents) {
-    text(s, ox, oy, sx + 8, q.y + 52, "no Claude Code sessions running", &fonts::FreeSans9pt7b, col::DIM, middle_left);
+    text(s, ox, oy, q.x + 132, q.y + 52, "no Claude Code sessions running", &fonts::FreeSans9pt7b, col::DIM, middle_left);
     return;
   }
-  for (int i = 0; i < min((int)S.nagents, 6); i++) {
-    uint32_t seed = 0;
-    for (const char *p = S.agents[i].id; *p; p++) seed = seed * 31 + *p;   // its colour and rhythm, from its id
+  Slot sl[8];
+  int n = min((int)S.nagents, 8);
+  layout(sl, n, q);
+  for (int i = 0; i < n; i++) {
+    uint32_t seed = agentSeed(i);                    // its colour and rhythm, from its id
     const auto &a = S.agents[i];
-    uint16_t c = AGENT_C[seed % 8];
-    int x = sx + i * slot + slot / 2, feet = q.y + 76;
-    bool urgent = a.st == AG_WAIT && a.secs >= WAIT_LONG_S;
-    Mood m = a.st == AG_BUSY || a.st == AG_SHELL ? Mood::Focused
-           : a.st == AG_WAIT                    ? Mood::Waiting
-           : a.secs < AWAKE_S                   ? Mood::Idle
-                                                : Mood::Sleepy;
-    if (a.st == AG_BUSY) x += (int)(sinf((now + seed % 5000) / (1700.0f + seed % 900)) * 3);   // wandering
-    if (urgent) {                                // waited long: hopping too
+    uint16_t c = agentColor(i);
+    int x = sl[i].x, feet = sl[i].feet, u = sl[i].u, top = feet - 10 * u;
+    bool urgent = agentUrgent(i);
+    Mood m = agentMood(i);
+    if (a.st == AG_BUSY) x += (int)(sinf((now + seed % 5000) / (1700.0f + seed % 900)) * (u == 3 ? 3 : 2));   // wandering
+    if (urgent) {                                    // waited long: hopping too
       float h = frac((now + seed % 700) / 1100.0f);
       if (h < 0.25f) feet -= (int)(sinf(h / 0.25f * 3.14159f) * 5);
     }
-    mascot(s, ox, oy, x, feet, 3, c, m, seed % 1000);
+    mascot(s, ox, oy, x, feet, u, c, m, seed % 1000);
     if (a.st == AG_BUSY || a.st == AG_SHELL) {
       float period = a.st == AG_BUSY ? 333.0f : 900.0f;   // typing; slowly while a background command runs
       for (int k = 0; k < 3; k++) {
         float on = fmodf((now + seed % 1000) / period + k * 0.33f, 1.0f) < 0.5f ? 1 : 0.35f;
-        s.fillRect(x - 7 + k * 6 + ox, q.y + 32 + oy, 3, 3, mix(col::CARD, c, on));
+        s.fillRect(x - 7 + k * 6 + ox, top - 12 + oy, 3, 3, mix(col::CARD, c, on));
       }
-    } else if (a.st == AG_WAIT) bang(s, ox, oy, x + 6, q.y + 30, false, urgent);
+    } else if (a.st == AG_WAIT) bang(s, ox, oy, x + 6, top - 16, false, urgent);
+    // its subagents: a little one each, working beside its feet (as many as fit, then a count)
+    if (a.sub) {
+      int shown = min((int)a.sub, 4), subFeet = sl[i].feet + 16;
+      int step = 14, x0 = sl[i].x - (shown - 1) * step / 2;
+      for (int k = 0; k < shown; k++) {
+        int jx = (int)(sinf((now + seed % 3000 + k * 700) / 520.0f) * 1.5f);
+        mascot(s, ox, oy, x0 + k * step + jx, subFeet, 1, c, Mood::Focused, seed % 1000 + k * 37);
+      }
+      if (a.sub > shown) {
+        char b[6];
+        snprintf(b, sizeof b, "+%d", a.sub - shown);
+        text(s, ox, oy, x0 + shown * step + 2, subFeet - 4, b, &fonts::Font0, col::DIM, middle_left);
+      }
+    }
     bool awake = m != Mood::Sleepy;
-    char name[12];                               // as much of the project's name as fits its slot (6 px a letter)
-    int fit = min((int)sizeof name - 1, (slot - 4) / 6);
-    strlcpy(name, S.agents[i].name, fit + 1);
-    if ((int)strlen(S.agents[i].name) > fit && fit > 1) name[fit - 1] = '.';
+    char name[12];                                   // as much of the project's name as fits its slot (6 px a letter)
+    int fit = min((int)sizeof name - 1, max(2, (sl[i].w - 4) / 6));
+    strlcpy(name, a.name, fit + 1);
+    if ((int)strlen(a.name) > fit && fit > 1) name[fit - 1] = '.';
     uint16_t nc = a.st == AG_WAIT ? (urgent ? col::CORAL : col::AMBER) : awake ? col::TEXT : col::DIM;
-    text(s, ox, oy, x, q.y + 100, name, &fonts::Font0, nc, middle_center);
-    if (i == selIdx()) s.fillRect(x - slot / 2 + 3 + ox, q.y + 108 + oy, slot - 6, 2, c);   // whose context the gauge shows
-  }
-  if (S.nagents > 6) {
-    char b[8];
-    snprintf(b, sizeof b, "+%d", S.nagents - 6);
-    text(s, ox, oy, q.x + q.w - 10, q.y + 14, b, &fonts::Font2, col::DIM, middle_right);
+    int ny = sl[i].feet + (n >= 7 ? 26 : 24);
+    text(s, ox, oy, sl[i].x, ny, name, &fonts::Font0, nc, middle_center);
+    if (i == selIdx()) s.fillRect(sl[i].x - min((int)sl[i].w, 60) / 2 + 3 + ox, ny + 8 + oy, min((int)sl[i].w, 60) - 6, 2, c);   // whose context the gauge shows
   }
 }
+
 
 // The context as /context draws it: a field of cells, each a share of the window. Used ones are filled (peach to coral
 // as it fills, the newest breathing, a glint running over them), free ones are corner brackets, and the last ones, where
@@ -476,14 +512,13 @@ static void enter(int) { for (auto &c : sClaude) c.snap(0); }   // its rings swe
 
 static void tap(int x, int cy) {
   if (cy < CL_STAGE.y) { selId[0] = 0; return; }       // the gauges: back to the newest session
-  int sx = CL_STAGE.x + 124, slot = (CL_STAGE.w - 124 - 8) / 6;
-  if (x >= sx) {                                       // a session: its context on the first gauge (again: let go)
-    int i = (x - sx) / slot;
-    if (i >= min((int)S.nagents, 6)) return;
+  int i = slotAt(x, cy, CL_STAGE);
+  if (i >= 0) {                                        // a session: its context on the first gauge (again: let go)
     if (i == selIdx()) selId[0] = 0;
     else { strlcpy(selId, S.agents[i].id, sizeof selId); selUntil = now + 30000; }
     return;
   }
+  if (x >= CL_STAGE.x + 124) return;
   demoMood = now < demoUntil ? (demoMood + 1) % 7 : (uint8_t)shownMood;   // Claude itself: its moods, one tap at a time
   if (now >= demoUntil) demoMood = (demoMood + 1) % 7;
   demoUntil = now + 6000;

@@ -11,12 +11,24 @@ static const uint16_t IDLE_S[] = {0, 30, 60, 300}, ROT_S[] = {0, 10, 20, 60}, CH
 static const char *IDLE_T[] = {"off", "30 s", "1 min", "5 min"}, *ROT_T[] = {"off", "10 s", "20 s", "1 min"}, *CHART_T[] = {"30 s", "60 s"},
                   *FOLLOW_T[] = {"off", "after 5 s", "after 10 s", "after 30 s"};
 static Preferences uiPrefs;
+static int savedScr = -1, seenScr = -1;
+static uint32_t seenAt;
 
 void cfgLoad() {
   uiPrefs.begin("ui", false);
   size_t n = uiPrefs.getBytesLength("cfg");     // an older firmware saved fewer fields: the new ones keep their defaults
   if (n && n <= sizeof cfg) uiPrefs.getBytes("cfg", &cfg, n);
   if (cfg.idle > 3 || cfg.rotate > 3 || cfg.chart > 1 || cfg.follow > 3) cfg = DEFAULTS;
+  savedScr = uiPrefs.getUChar("scr", 255);
+  if (savedScr == 255) savedScr = -1;
+}
+int savedScreen() { return savedScr; }
+// the screen that is open comes back after a restart: written once it has stayed 8 s (not while it rotates by itself)
+void rememberScreen(int sc, int builtin) {
+  if (sc != seenScr) { seenScr = sc; seenAt = millis(); return; }
+  if (sc == savedScr || sc < 0 || sc >= builtin || cfg.rotate || millis() - seenAt < 8000) return;
+  uiPrefs.putUChar("scr", (uint8_t)sc);
+  savedScr = sc;
 }
 void saveCfg() { uiPrefs.putBytes("cfg", &cfg, sizeof cfg); }
 uint32_t chartMs() { return CHART_S[cfg.chart] * 1000u; }

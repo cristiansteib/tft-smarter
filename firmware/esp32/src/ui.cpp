@@ -287,6 +287,8 @@ static bool aiHolds() { return aiBack >= 0 && aiBurst && screen == SC_AI; }   //
 void uiBegin() {
   chartsBegin();
   cfgLoad();
+  int back = savedScreen();                      // where it was before the restart
+  if (back > 0 && back < SC_BUILTIN && back != SC_SETTINGS) screen = back;
   gfxBegin();
   noteBegin();
   frameT = millis();
@@ -318,6 +320,7 @@ void uiFrame() {
     if (to >= 0 && pg > 0) scrollTo = fminf(pg * PAGE_H, maxScroll());
   }
   followAI();
+  rememberScreen(screen, SC_BUILTIN);
   if (linkLive() && trFrom < 0 && !noteShowing() && !pinned && !aiHolds()) {
     uint32_t idle = now - lastTouch;
     if (cfg.rotate && idle > rotateMs() && now - lastRotate > rotateMs()) {

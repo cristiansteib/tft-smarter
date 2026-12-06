@@ -1,6 +1,7 @@
 package sysstat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -31,6 +32,7 @@ type AgentInfo struct {
 	// the context its last turn filled and the model's window, in tokens (0: unknown)
 	CtxTok int `json:"ctxTok,omitempty"`
 	CtxWin int `json:"ctxWin,omitempty"`
+	Subs   int `json:"subs,omitempty"` // subagents running
 }
 
 // UserContext is what one account knows: its agents and its Claude usage.
@@ -171,7 +173,7 @@ func herdrAgents() []herdrAgent {
 			a.pid = t.Fg.Pid
 		}
 		if m, _, ok := strings.Cut(t.Address, "/"); ok && t.Agent == "claude-code" && a.pid > 0 {
-			a.CtxTok, a.CtxWin = remoteContext(m, a.pid) // an agent on another machine herdr reaches
+			a.CtxTok, a.CtxWin, a.Subs = remoteContext(m, a.pid) // an agent on another machine herdr reaches
 		}
 		out = append(out, a)
 	}
@@ -196,7 +198,7 @@ func mergeAgents(claude []Agent, herdr []herdrAgent) []AgentInfo {
 	used := map[*herdrAgent]bool{}
 	var out []AgentInfo
 	for _, c := range claude {
-		a := AgentInfo{Key: "claude:" + c.ID, Kind: "claude-code", Name: c.Project, State: c.State, Since: c.Since, Pid: c.Pid, CtxTok: c.CtxTok, CtxWin: c.CtxWin}
+		a := AgentInfo{Key: "claude:" + c.ID, Kind: "claude-code", Name: c.Project, State: c.State, Since: c.Since, Pid: c.Pid, CtxTok: c.CtxTok, CtxWin: c.CtxWin, Subs: c.Subs}
 		if h := byPid[c.Pid]; h != nil {
 			used[h] = true
 			a.Name, a.Title = h.Name, h.Title
@@ -238,13 +240,13 @@ var remoteCtx = struct {
 }{m: map[string]remoteEntry{}}
 
 type remoteEntry struct {
-	tok, win, peak int
-	at             time.Time
-	busy, ok       bool
+	tok, win, peak, subs int
+	at                   time.Time
+	busy, ok             bool
 }
 
 // remoteContext: win is -1 while the first read is still on its way (the board shows it loading), 0 when it failed.
-func remoteContext(machine string, pid int) (tok, win int) {
+func remoteContext(machine string, pid int) (tok, win, subs int) {
 	key := machine + "/" + strconv.Itoa(pid)
 	remoteCtx.Lock()
 	defer remoteCtx.Unlock()
@@ -253,11 +255,11 @@ func remoteContext(machine string, pid int) (tok, win int) {
 		e.busy = true
 		remoteCtx.m[key] = e
 		go func() {
-			model, used := fetchRemoteUsage(machine, pid)
+			model, used, subs := fetchRemoteUsage(machine, pid)
 			remoteCtx.Lock()
 			defer remoteCtx.Unlock()
 			n := remoteCtx.m[key]
-			n.busy, n.at = false, time.Now()
+			n.busy, n.at, n.subs = false, time.Now(), subs
 			if model != "" {
 				n.ok, n.tok, n.peak = true, used, max(n.peak, used)
 				n.win = ctxWindow(model, n.peak)
@@ -267,26 +269,31 @@ func remoteContext(machine string, pid int) (tok, win int) {
 	}
 	if !e.ok {
 		if e.busy || e.at.IsZero() {
-			return 0, -1
+			return 0, -1, 0
 		}
-		return 0, 0
+		return 0, 0, 0
 	}
-	return e.tok, e.win
+	return e.tok, e.win, e.subs
 }
 
 // fetchRemoteUsage reads the tail of the session's transcript over there: the session file named by the pid gives the
 // session id, the transcript lives under projects/*/<id>.jsonl.
-func fetchRemoteUsage(machine string, pid int) (string, int) {
+func fetchRemoteUsage(machine string, pid int) (string, int, int) {
 	bin := herdrBin()
 	if bin == "" {
-		return "", 0
+		return "", 0, 0
 	}
-	script := `f="$HOME/.claude/sessions/` + strconv.Itoa(pid) + `.json"; id=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$f" | head -1); [ -n "$id" ] && for t in "$HOME"/.claude/projects/*/"$id".jsonl; do tail -c 262144 "$t" | grep '"usage"' | tail -n 40; done`
+	script := `f="$HOME/.claude/sessions/` + strconv.Itoa(pid) + `.json"; id=$(sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' "$f" | head -1); [ -n "$id" ] && { for t in "$HOME"/.claude/projects/*/"$id".jsonl; do tail -c 262144 "$t" | grep '"usage"' | tail -n 40; done; echo "SUBS $(find "$HOME"/.claude/projects/*/"$id"/subagents -name 'agent-*.jsonl' -mmin -1 2>/dev/null | wc -l)"; }`
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, "exec", "--on", machine, script).Output()
 	if err != nil {
-		return "", 0
+		return "", 0, 0
 	}
-	return parseUsage(out)
+	subs := 0
+	if i := bytes.LastIndex(out, []byte("SUBS ")); i >= 0 {
+		subs, _ = strconv.Atoi(strings.TrimSpace(string(out[i+5:])))
+	}
+	model, used := parseUsage(out)
+	return model, used, subs
 }
