@@ -78,15 +78,26 @@ static void netCard(Spr &s, int ox, int oy) {
   text(s, ox, oy, NETR.x + NETR.w - 12, NETR.y + 36, b, &fonts::Font0, col::FAINT, top_right);
 }
 
+static Spring sIoR, sIoW, sIoB;   // the disks, smoothed: reads, writes, how busy the busiest is
+
 static void infoCard(Spr &s, int ox, int oy) {
   card(s, ox, oy, INFOR);
-  int x = INFOR.x + 12, y = INFOR.y + 14;
+  int x = INFOR.x + 12, y = INFOR.y + 13;
   char b[32];
+  // disk traffic, live: reads (teal) and writes (orange), and under them how busy the busiest disk is
+  fmtBps(b, sizeof b, sIoR.x);
+  icon(s, ox, oy, x + 4, y, 5, "download", col::TEAL, 0);
+  text(s, ox, oy, x + 12, y, b, &fonts::FreeSansBold9pt7b, col::TEXT, middle_left);
+  fmtBps(b, sizeof b, sIoW.x);
+  icon(s, ox, oy, x + 76, y, 5, "upload", col::ORANGE, 0);
+  text(s, ox, oy, x + 84, y, b, &fonts::FreeSansBold9pt7b, col::TEXT, middle_left);
+  hbar(s, ox, oy, x, y + 11, INFOR.w - 24, 5, sIoB.x / 100, heat(sIoB.x));
+  y += 28;
   snprintf(b, sizeof b, "load %.2f", M.load[0]);
   text(s, ox, oy, x, y, b, &fonts::FreeSans9pt7b, col::DIM, middle_left);
   int nc = max(1, (int)M.ncores);
-  hbar(s, ox, oy, x, y + 12, INFOR.w - 24, 6, M.load[0] / nc, heat(M.load[0] * 100 / nc));
-  y += 36;
+  hbar(s, ox, oy, x, y + 11, INFOR.w - 24, 5, M.load[0] / nc, heat(M.load[0] * 100 / nc));
+  y += 28;
   if (S.docker) {
     icon(s, ox, oy, x + 8, y, 8, "docker", S.dBad ? col::CORAL : col::SKY, now);
     snprintf(b, sizeof b, "%u/%u up", S.dUp, S.dTotal);
@@ -98,11 +109,13 @@ static void infoCard(Spr &s, int ox, int oy) {
     snprintf(b, sizeof b, "5h %d%%", S.s5h);
     text(s, ox, oy, x + 24, y, b, &fonts::FreeSans9pt7b, col::TEXT, middle_left);
     if (S.reset >= 0) { snprintf(b, sizeof b, "%d:%02d", S.reset / 60, S.reset % 60); text(s, ox, oy, INFOR.x + INFOR.w - 12, y, b, &fonts::FreeSans9pt7b, col::DIM, middle_right); }
-    hbar(s, ox, oy, x, y + 12, INFOR.w - 24, 6, S.s5h / 100.0f, heat(S.s5h));
+    hbar(s, ox, oy, x, y + 11, INFOR.w - 24, 5, S.s5h / 100.0f, heat(S.s5h));
   } else text(s, ox, oy, x, y, "claude -", &fonts::FreeSans9pt7b, col::FAINT, middle_left);
 }
 static uint32_t infoSig() {
-  uint32_t h = mixHash((uint32_t)(M.load[0] * 100), S.dUp * 256 + S.dTotal + S.dBad * 65536);
+  char r[12], w[12]; fmtBps(r, sizeof r, sIoR.x); fmtBps(w, sizeof w, sIoW.x);   // what is on the card, not the number behind it
+  uint32_t h = mixHash(strHash(r) ^ (strHash(w) << 1), (uint32_t)(sIoB.x + 0.5f));
+  h = mixHash(h, mixHash((uint32_t)(M.load[0] * 100), S.dUp * 256 + S.dTotal + S.dBad * 65536));
   h = mixHash(h, S.s5h * 1000 + S.reset); return mixHash(h, S.busy);
 }
 
@@ -115,7 +128,7 @@ static void draw(Spr &s, int ox, int oy, const Rect &tile, int dx) {
 
 static void regions(Regions &out) {   // the gauges are not regions: paintGauges
   out.add(NETR, netSig(NETR.w - 20)); out.add(INFOR, infoSig());
-  if (S.claude && S.busy) out.add({(int16_t)(INFOR.x + 8), (int16_t)(INFOR.y + 66), 26, 26}, now / 66);   // the busy robot's icon
+  if (S.claude && S.busy) out.add({(int16_t)(INFOR.x + 8), (int16_t)(INFOR.y + 84), 26, 26}, now / 66);   // the busy robot's icon
 }
 
 static void animate() {
@@ -123,6 +136,7 @@ static void animate() {
   float vals[3] = {M.cpu, M.ram, (float)M.gpu};
   for (int i = 0; i < 3; i++) { sG[i].step(vals[i], dt, 7); sT[i].step(temps[i], dt, 5); }
   sVram.step(M.vram, dt, 5);
+  sIoR.step(M.dr, dt, 4); sIoW.step(M.dw, dt, 4); sIoB.step(M.db, dt, 4);
 }
 
 static void enter(int) { for (auto &g : paintedG) g = -1; }
@@ -130,7 +144,7 @@ static void enter(int) { for (auto &g : paintedG) g = -1; }
 static const Lead LEADS[] = {
   {{4, 36, 156, 156}, SC_CORES}, {{162, 36, 156, 156}, SC_MEM}, {{320, 36, 156, 156}, SC_GPU},
   {NETR, SC_NET},
-  {{316, 196, 156, 40}, SC_DISK}, {{316, 236, 156, 28}, SC_DOCKER}, {{316, 264, 156, 52}, SC_CLAUDE},
+  {{316, 196, 156, 30}, SC_INSIGHT}, {{316, 226, 156, 28}, SC_DISK}, {{316, 254, 156, 28}, SC_DOCKER}, {{316, 282, 156, 34}, SC_CLAUDE},
 };
 
 const Screen homeScreen = {

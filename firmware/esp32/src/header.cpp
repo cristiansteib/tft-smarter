@@ -26,10 +26,11 @@ void drawHeader(Spr &s, int ox, int oy, const Rect &tile, void *) {
   }
   // page dots, the current one a sliding pill
   if (linkLive()) {
-    int n = nscreens, gap = n > 14 ? 8 : 11, x0 = 250 - (n - 1) * gap / 2;
+    int n = nscreens - 1, gap = n > 14 ? 8 : 11, x0 = 250 - (n - 1) * gap / 2;   // Insight has no dot: it hangs under the Overview
     for (int i = 0; i < n; i++) s.fillSmoothCircle(x0 + i * gap + ox, 16 + oy, 2.5f, col::FAINT);
-    float p = screen;
-    if (trFrom >= 0) p = trFrom + (screen - trFrom) * easeInOut((now - trT0) / (float)TR_MS);
+    auto dot = [](int sc) { return sc == SC_INSIGHT ? 0 : sc > SC_INSIGHT ? sc - 1 : sc; };
+    float p = dot(screen);
+    if (trFrom >= 0) p = dot(trFrom) + (dot(screen) - dot(trFrom)) * easeInOut((now - trT0) / (float)TR_MS);
     s.fillSmoothRoundRect(x0 + p * gap - 6 + ox, 13 + oy, 12, 6, 3, col::CYAN);
   }
   // clock with a breathing colon, link icon

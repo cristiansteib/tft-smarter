@@ -159,6 +159,14 @@ void icon(Spr &s, int ox, int oy, int x, int y, int r, const char *n, uint16_t c
     }
     s.fillRect(x - R * .6f + ox, y - R * .1f + oy, R * 1.2f, R * .85f, c);
     s.fillSmoothRoundRect(x - R * .17f + ox, y + R * .25f + oy, R * .34f, R * .5f, R * .08f, col::BG);
+  } else if (!strcmp(n, "user")) {   // head and shoulders
+    s.fillSmoothCircle(x + ox, y - R * .4f + oy, R * .4f, c);
+    s.fillSmoothRoundRect(x - R * .85f + ox, y + R * .12f + oy, R * 1.7f, R * .9f, R * .45f, c);
+  } else if (!strcmp(n, "app")) {     // a window with a prompt in it
+    s.fillSmoothRoundRect(x - R * .95f + ox, y - R * .8f + oy, R * 1.9f, R * 1.6f, R * .3f, c);
+    s.fillRect(x - R * .75f + ox, y - R * .4f + oy, R * 1.5f, R * 1.0f, col::BG);
+    line(s, ox, oy, x - R * .5f, y - R * .25f, x - R * .15f, y + R * .05f, w * .8f, c);
+    line(s, ox, oy, x - R * .15f, y + R * .05f, x - R * .5f, y + R * .35f, w * .8f, c);
   } else if (!strcmp(n, "gear")) {
     float a0 = t / 2000.0f;                      // turns slowly
     for (int i = 0; i < 8; i++) {

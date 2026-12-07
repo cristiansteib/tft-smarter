@@ -42,6 +42,9 @@ type metricsMsg struct {
 	Load  [3]f1  `json:"load"`
 	Time  string `json:"time"`
 	Upt   uint64 `json:"upt"`
+	DR    int64  `json:"dr"` // disk read, byte/s
+	DW    int64  `json:"dw"` // disk write, byte/s
+	DB    int    `json:"db"` // how busy the busiest disk is, %
 }
 
 type dockerMsg struct {
@@ -84,6 +87,7 @@ type slowMsg struct {
 	User   string     `json:"user,omitempty"` // who sits at the machine (several accounts may be logged in)
 	Zones  []zoneMsg  `json:"zones"`          // the Clock screen's world page
 	AI     *aiMsg     `json:"ai,omitempty"`   // the local AI (Ollama), when a server answers
+	IO     *ioMsg     `json:"io,omitempty"`   // the Insight screen
 }
 
 // aiMsg is the Local AI screen: the Ollama servers, the models loaded, and what runs.

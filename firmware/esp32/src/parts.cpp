@@ -5,6 +5,14 @@ void fmtMB(char *b, size_t n, float mb) {
   if (mb >= 1000) snprintf(b, n, "%.1f GB", mb / 1000); else snprintf(b, n, "%.0f MB", mb);
 }
 
+void fmtBps(char *b, size_t n, float v) {
+  if (v < 1024) snprintf(b, n, "0");
+  else if (v < 1e6f) snprintf(b, n, "%.0fK", v / 1e3f);
+  else if (v < 1e7f) snprintf(b, n, "%.1fM", v / 1e6f);
+  else if (v < 1e9f) snprintf(b, n, "%.0fM", v / 1e6f);
+  else snprintf(b, n, "%.1fG", v / 1e9f);
+}
+
 float peak(const Named *l, int n, float floor) {
   for (int i = 0; i < n; i++) floor = fmaxf(floor, l[i].v);
   return floor;

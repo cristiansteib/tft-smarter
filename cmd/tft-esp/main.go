@@ -129,7 +129,7 @@ func main() {
 		return
 	case "screen", "bright":
 		if flag.NArg() < 1 {
-			log.Fatalf("usage: tft-esp %s %s", cmd, map[string]string{"screen": "home|cores|memory|gpu|ai|network|disks|docker|claude|agents|clock|settings|PAGE-ID", "bright": "10-100"}[cmd])
+			log.Fatalf("usage: tft-esp %s %s", cmd, map[string]string{"screen": "home|insight|cores|memory|gpu|ai|network|disks|docker|claude|agents|clock|settings|PAGE-ID", "bright": "10-100"}[cmd])
 		}
 		if err := notify.CallDaemon("tft-esp", notify.Request{Cmd: cmd, ID: flag.Arg(0)}, nil, 3*time.Second); err != nil {
 			log.Fatal(err)
@@ -152,6 +152,7 @@ func main() {
 	flashPort = serialTarget(*port)
 	autoUpdate(*autoUpd)
 	slowC, gpuR, aiR = sysstat.StartCollectors(), sysstat.StartGPU(), sysstat.StartAI()
+	ioR = sysstat.StartIO(slowC.DockerNames)
 	startBright, zoneList = *bright, *zones
 	listen(*shared)
 	go watchCtx()

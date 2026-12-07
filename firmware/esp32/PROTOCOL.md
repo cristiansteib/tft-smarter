@@ -43,6 +43,8 @@ answers each packet with `vack` once it is drawn; the PC keeps two in flight, so
 `m`: `cpu` % · `cores` [% per core] · `ram` % · `swap` % · `ct` CPU °C · `gpu` % · `gt` GPU °C · `vram` % ·
 `gw` / `gl` GPU watts / limit · `dn` / `up` bit/s · `load` [1, 5, 15 min] · `time` "HH:MM:SS" · `upt` uptime s.
 
+`m` also carries `dr` / `dw` (bytes/s read from / written to the physical disks, over the last second) and `db` (% of the time the busiest disk had a request in flight).
+
 `m`'s `dn` / `up` are rates over the last second (a sliding window), not since the previous line.
 
 `s`: `docker` {`up`, `total`, `bad`, `top` [[container, MB]], `badList` [names]} · `claude` {`ctx`, `s5h`, `wk` %,
@@ -55,6 +57,8 @@ s until it unloads (-1 never), `s` its server}], `ph` 0 idle / 1 reading a promp
 `tps` tokens/s written, `pps` prompt tokens/s, `prog` % of the prompt read, `gen` tokens written so far, `last` /
 `lastn` the last answer's tokens/s and tokens, `req` requests in the last 10 min, `cpu` the runners' CPU %, `vu` / `vt`
 the GPU's memory used / total MB}.
+
+`s`'s `io` (the Insight screen): `who` [[unit, read B/s, write B/s, kind]] (up to 6, heaviest first: a Docker container, a systemd service, a process of the daemon's own user, `kernel`, and `other users` for the desktop of accounts it cannot read; kind says which: `docker`, `service`, `proc`, `kernel`, `users`, and a missing or unknown kind is `proc`) · `dev` [[disk, busy %, ms per request]] · `psi` [cpu, memory, io]: % of the last 10 s tasks waited for it · `full` [memory, io]: % every task waited · `lvl` 0 calm / 1 something waits / 2 it hurts, `vt` its headline and `vd` the detail (who is behind it). The board shows it under the Overview: swipe up there, down to go back.
 
 A notice: `id` · `lvl` (info, success, warn, error, action) · `title` · `body` · `src` · `act` · `prog` 0..100 ·
 `fields` [[label, value]] · `color` "#RRGGBB" · `icon` · `chart` [numbers] · `btn` [labels] · `ttl` s (0 = stays) · `age` s.

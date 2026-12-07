@@ -21,12 +21,13 @@ uint32_t now; static uint32_t frameT;
 float dt;
 
 static const Screen *const SCREENS[] = {&homeScreen, &coresScreen, &procsScreen, &memScreen, &gpuScreen, &aiScreen, &netScreen,
-                                        &diskScreen, &dockerScreen, &claudeScreen, &agentsScreen, &clockScreen, &settingsScreen};
+                                        &diskScreen, &dockerScreen, &claudeScreen, &agentsScreen, &clockScreen, &settingsScreen, &insightScreen};
 static_assert(sizeof SCREENS / sizeof *SCREENS == SC_BUILTIN, "one entry per SC_ id, in that order");
 const Screen &screenOf(int sc) { return sc < SC_BUILTIN ? *SCREENS[sc] : pageScreen; }
 
 int screen = SC_HOME, nscreens = SC_BUILTIN;
 int trFrom = -1; uint32_t trT0; static int trDir;
+static bool trVert;                              // the slide is down / up (Overview <-> Insight), not sideways
 static uint32_t lastTouch, lastRotate;
 // scrolling: any screen whose content is taller than the space under the header (swipe up / down)
 static Spring scroll; static float scrollTo, trScroll;
@@ -72,9 +73,15 @@ static void layerScreen(Spr &s, int ox, int oy, const Rect &tile, void *) {
   if (!linkLive()) { waitScreen(s, ox, oy, tile); return; }
   if (trFrom >= 0) {
     float p = easeInOut((now - trT0) / (float)TR_MS);
-    int off = (int)(p * W) * trDir;
-    drawScrolled(s, ox, oy, tile, trFrom, -off, (int)trScroll);
-    drawScrolled(s, ox, oy, tile, screen, W * trDir - off, 0);
+    if (trVert) {                                // the old screen moves up (or down) out, the new one follows it in
+      int off = (int)(p * (H - HDR));
+      drawScrolled(s, ox, oy, tile, trFrom, 0, (int)trScroll + trDir * off);
+      drawScrolled(s, ox, oy, tile, screen, 0, trDir * (off - (H - HDR)));
+    } else {
+      int off = (int)(p * W) * trDir;
+      drawScrolled(s, ox, oy, tile, trFrom, -off, (int)trScroll);
+      drawScrolled(s, ox, oy, tile, screen, W * trDir - off, 0);
+    }
   } else drawScrolled(s, ox, oy, tile, screen, 0, (int)scroll.x);
 }
 
@@ -141,6 +148,7 @@ static void paintAll() {
 
 void goTo(int sc, int dir) {
   if (sc == screen || sc < 0 || sc >= nscreens) return;
+  trVert = (sc == SC_INSIGHT && screen == SC_HOME) || (sc == SC_HOME && screen == SC_INSIGHT);
   trFrom = screen; screen = sc; trT0 = now; trDir = dir;
   trScroll = scroll.x; scroll.snap(0); scrollTo = 0;
   if (screenOf(sc).enter) screenOf(sc).enter(sc);
@@ -164,7 +172,8 @@ static void onTap(int x, int y, bool longPress) {
 
 static void onSwipe(int dx, int y0) {
   if (noteSwipe(y0)) return;
-  int to = screen + (dx < 0 ? 1 : -1);
+  int to = (screen == SC_INSIGHT ? SC_HOME : screen) + (dx < 0 ? 1 : -1);   // Insight hangs under the Overview
+  if (to == SC_INSIGHT) to += dx < 0 ? 1 : -1;
   if (to < 0) to = nscreens - 1;
   if (to >= nscreens) to = 0;
   goTo(to, dx < 0 ? 1 : -1);
@@ -201,6 +210,10 @@ static void pollTouch() {
   if (noteHit(x0, y0)) {
     if (abs(dx) > 60 && abs(dx) > abs(dy)) noteSwipe(y0);
     else noteTap(x0, y0, false);
+    return;
+  }
+  if (abs(dy) > 40 && abs(dy) > abs(dx) && ((screen == SC_HOME && dy < 0) || (screen == SC_INSIGHT && dy > 0))) {
+    goTo(screen == SC_HOME ? SC_INSIGHT : SC_HOME, dy < 0 ? 1 : -1);          // swipe up on the Overview: what is going on under it
     return;
   }
   if (abs(dy) > 40 && abs(dy) > abs(dx) && maxScroll() > 0) {   // scroll a tall screen
@@ -326,7 +339,7 @@ void uiFrame() {
     if (cfg.rotate && idle > rotateMs() && now - lastRotate > rotateMs()) {
       lastRotate = now;
       int to = (screen + 1) % nscreens;
-      if (to == SC_SETTINGS) to = (to + 1) % nscreens;
+      while (to == SC_SETTINGS || to == SC_INSIGHT) to = (to + 1) % nscreens;
       goTo(to, 1);
     } else if (!cfg.rotate && cfg.idle && screen != SC_HOME && idle > idleMs()) goTo(SC_HOME, -1);
   }

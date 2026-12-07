@@ -75,6 +75,18 @@ static void readMetrics(JsonDocument &doc, uint32_t now) {
   m.gw = doc["gw"] | 0; m.gl = doc["gl"] | 0; m.dn = doc["dn"] | 0; m.up = doc["up"] | 0;
   for (int i = 0; i < 3; i++) m.load[i] = doc["load"][i] | 0.0f;
   copyStr(m.time, sizeof m.time, doc["time"]); m.upt = doc["upt"] | 0; m.at = now;
+  m.dr = doc["dr"] | 0; m.dw = doc["dw"] | 0; m.db = doc["db"] | 0;
+  if (now - model.ioHAt >= 1000) {                    // the disk history: a second apart
+    model.ioHAt = now;
+    uint8_t j = (model.ioHHead + model.ioHLen) % 60;
+    if (model.ioHLen == 60) model.ioHHead = (model.ioHHead + 1) % 60; else model.ioHLen++;
+    model.ioHist[0][j] = (uint16_t)min(m.dr / 100000u, (uint32_t)65535); model.ioHist[1][j] = (uint16_t)min(m.dw / 100000u, (uint32_t)65535);
+    float use[3] = {m.cpu, m.ram, (float)m.db};
+    for (int k = 0; k < 3; k++) {
+      model.useHist[k][j] = (uint8_t)constrain(use[k] + 0.5f, 0.0f, 100.0f);
+      model.waitHist[k][j] = (uint8_t)constrain(model.s.psi[k] + 0.5f, 0.0f, 100.0f);
+    }
+  }
   model.hasM = true;
   uint16_t i = (model.hHead + model.hLen) % HIST;     // history ring
   if (model.hLen == HIST) model.hHead = (model.hHead + 1) % HIST; else model.hLen++;
@@ -131,6 +143,23 @@ static void readSlow(JsonDocument &doc) {
     copyStr(r.n, sizeof r.n, e["n"]); copyStr(r.p, sizeof r.p, e["p"]); copyStr(r.q, sizeof r.q, e["q"]);
     r.gb = e["gb"] | 0.0f; r.vgb = e["vgb"] | 0.0f; r.ctx = e["ctx"] | 0; r.exp = e["exp"] | -1; r.s = e["s"] | 0;
   }
+  JsonVariantConst io = doc["io"];
+  s.io = io.is<JsonObjectConst>();
+  s.niow = s.niod = 0;
+  for (JsonArrayConst e : io["who"].as<JsonArrayConst>()) {
+    if (s.niow >= 6) break;
+    auto &w = s.iow[s.niow++];
+    copyStr(w.name, sizeof w.name, e[0]); w.r = e[1] | 0.0f; w.w = e[2] | 0.0f;
+    const char *k = e[3] | "";
+    w.kind = !strcmp(k, "docker") ? IO_DOCKER : !strcmp(k, "service") ? IO_SERVICE : !strcmp(k, "kernel") ? IO_KERNEL : !strcmp(k, "users") ? IO_USERS : IO_PROC;
+  }
+  for (JsonArrayConst e : io["dev"].as<JsonArrayConst>()) {
+    if (s.niod >= 2) break;
+    copyStr(s.iod[s.niod].name, sizeof s.iod[0].name, e[0]); s.iod[s.niod].busy = e[1] | 0; s.iod[s.niod].ms = e[2] | 0.0f; s.niod++;
+  }
+  for (int i = 0; i < 3; i++) s.psi[i] = io["psi"][i] | 0.0f;
+  s.fullMem = io["full"][0] | 0.0f; s.fullIo = io["full"][1] | 0.0f; s.vl = io["lvl"] | 0;
+  copyStr(s.vTitle, sizeof s.vTitle, io["vt"]); copyStr(s.vWhy, sizeof s.vWhy, io["vd"]);
   s.aiPh = ai["ph"] | 0; s.aiProg = ai["prog"] | 0;
   s.aiTps = ai["tps"] | 0.0f; s.aiPps = ai["pps"] | 0.0f; s.aiLast = ai["last"] | 0.0f;
   s.aiGen = ai["gen"] | 0; s.aiLastN = ai["lastn"] | 0; s.aiReq = ai["req"] | 0; s.aiCpu = ai["cpu"] | 0;

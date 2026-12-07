@@ -44,6 +44,9 @@ func slowData() slowMsg {
 	now := time.Now()
 	s.Agents = m.agentList(now)
 	s.AI = aiData(aiR.Get(), gpuR.Get(), now)
+	if ioR != nil {
+		s.IO = ioData(top, sysstat.ReadMem(), cpuNow())
+	}
 	return s
 }
 

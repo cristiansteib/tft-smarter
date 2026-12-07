@@ -24,7 +24,8 @@ type Docker struct {
 	OK                                    bool
 	Total, Up, Unhealthy, Restarting, Bad int
 	BadNames                              []string
-	Top                                   []NameVal // by memory, bytes
+	Top                                   []NameVal         // by memory, bytes
+	Names                                 map[string]string // short container id -> its name
 }
 
 const topN = 10 // processes kept per ranking (rolling credits show them all)
@@ -47,6 +48,13 @@ func (b *Collectors) Get() (Docker, Top, int, int) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.dock, b.top, b.latency, b.latFails
+}
+
+// DockerNames maps a running container's short id to its name.
+func (b *Collectors) DockerNames() map[string]string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.dock.Names
 }
 
 func StartCollectors() *Collectors {
@@ -223,11 +231,14 @@ func queryDocker() Docker {
 	if json.NewDecoder(resp.Body).Decode(&cs) != nil {
 		return Docker{}
 	}
-	d := Docker{OK: true, Total: len(cs)}
+	d := Docker{OK: true, Total: len(cs), Names: map[string]string{}}
 	for _, c := range cs {
 		name := c.Labels["com.docker.compose.service"]
 		if name == "" && len(c.Names) > 0 {
 			name = strings.TrimPrefix(c.Names[0], "/")
+		}
+		if len(c.ID) >= 12 {
+			d.Names[c.ID[:12]] = name
 		}
 		if len(name) > 9 {
 			name = name[:9]

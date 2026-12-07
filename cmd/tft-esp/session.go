@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -122,6 +123,7 @@ func session(w wire, how string) error {
 	defer tick.Stop()
 	cpuI, cpuT := sysstat.CPUTimes()
 	coreI, coreT := sysstat.CoreTimes()
+	dsk := newDiskLive()
 	dnW, upW := rateWindow{span: time.Second}, rateWindow{span: time.Second} // network: bits/s over the last second
 	tempFile := sysstat.CPUTempFile()
 	var cpuE float64 // a light smoothing: the board glides between samples, this only takes the jitter out
@@ -190,11 +192,13 @@ func session(w wire, how string) error {
 		}
 		coreI, coreT = ci, ct
 		rx, tx := sysstat.NetBytes()
+		dr, dw, db := dsk.read(now)
 		dn, up := 8*dnW.add(now, rx), 8*upW.add(now, tx)
 		if n == 0 {
 			cpuE = cpu
 		}
 		cpuE += 0.5 * (cpu - cpuE)
+		cpuLast.Store(math.Float64bits(cpuE))
 		mem := sysstat.ReadMem()
 		g := gpuR.Get()
 		la := sysstat.LoadAvg()
@@ -206,7 +210,7 @@ func session(w wire, how string) error {
 		m := metricsMsg{T: "m", CPU: f1(cpuE), Cores: cores, RAM: f1(memPct(mem)), Swap: mem.Swap, CT: temp,
 			GPU: g.Util, GT: g.Temp, VRAM: g.VRAM, GW: g.Watts, GL: g.Limit, Dn: int64(dn), Up: int64(up),
 			Load: [3]f1{f1(float64(la[0]) / 100), f1(float64(la[1]) / 100), f1(float64(la[2]) / 100)},
-			Time: now.Format("15:04:05"), Upt: uint64(atoi(upS))}
+			Time: now.Format("15:04:05"), Upt: uint64(atoi(upS)), DR: dr, DW: dw, DB: db}
 		if err := send(m); err != nil {
 			return err
 		}

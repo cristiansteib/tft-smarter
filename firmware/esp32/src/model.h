@@ -23,12 +23,15 @@ struct Metrics {
   float load[3];
   char time[9];           // HH:MM:SS
   uint32_t upt;
+  uint32_t dr, dw;        // disk read / write, byte/s
+  uint8_t db;             // how busy the busiest disk is, %
   uint32_t at;            // millis() when it arrived
 };
 
 struct Named { char name[16]; float v; };
 
-enum : uint8_t { AG_IDLE, AG_BUSY, AG_SHELL, AG_WAIT };   // what a Claude Code session is doing
+enum : uint8_t { AG_IDLE, AG_BUSY, AG_SHELL, AG_WAIT };
+enum : uint8_t { IO_PROC, IO_DOCKER, IO_SERVICE, IO_KERNEL, IO_USERS };   // who uses the disks   // what a Claude Code session is doing
 
 struct Slow {
   bool docker, claude;
@@ -53,6 +56,12 @@ struct Slow {
   bool ai;
   struct { char v[12], at[24]; uint8_t n; float gb; } aiSrv[3]; uint8_t naiSrv;
   struct { char n[32], p[8], q[10]; float gb, vgb; uint32_t ctx; int32_t exp; uint8_t s; } aiRun[3]; uint8_t naiRun;
+  // the Insight screen: who uses the disks (name, read, write byte/s), the disks (busy %, ms a request), how long tasks
+  // wait for CPU / memory / disk (%), and the verdict that reads them together (vl: 0 calm, 1 waits, 2 hurts)
+  bool io;
+  struct { char name[16]; float r, w; uint8_t kind; } iow[6]; uint8_t niow;   // kind: IO_PROC, IO_DOCKER...
+  struct { char name[12]; uint8_t busy; float ms; } iod[2]; uint8_t niod;
+  float psi[3], fullMem, fullIo; uint8_t vl; char vTitle[48], vWhy[72];
   uint8_t aiPh, aiProg; float aiTps, aiPps, aiLast; uint16_t aiGen, aiLastN, aiReq, aiCpu, vu, vt;
 };
 
@@ -94,6 +103,8 @@ struct Model {
   // the history behind the charts, filled as metrics arrive
   uint8_t hCpu[HIST], hGpu[HIST]; uint32_t hDn[HIST], hUp[HIST]; uint32_t hAt[HIST];
   uint16_t hHead, hLen;
+  uint16_t ioHist[2][60]; uint8_t ioHLen, ioHHead; uint32_t ioHAt;   // disk read / write, 0.1 MB/s, one per second
+  uint8_t useHist[3][60], waitHist[3][60];   // alongside it: CPU / RAM / disk busy %, and how long tasks waited for each (%)
   uint16_t aiHist[60]; uint8_t aiHLen, aiHHead;   // tokens/s written (tenths), one per slow line: two minutes
   char host[24];
   uint32_t linkAt;   // last line from the PC (millis)
